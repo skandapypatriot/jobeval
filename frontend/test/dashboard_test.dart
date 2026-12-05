@@ -125,6 +125,33 @@ void main() {
       if (options.path == '/projects/project-1/files') {
         return const MockResponse(200, {'items': <Object>[]});
       }
+      // ProjectOverviewScreen additional endpoints
+      if (options.path == '/projects/project-1/pricing') {
+        return const MockResponse(200, {
+          'currency': 'INR',
+          'quantity': 1,
+          'material': 'Aluminum 6061',
+          'density_kg_m3': 2700,
+          'price': 420,
+          'price_basis': 'kg',
+          'allowances': {'x': 2.0, 'y': 2.0, 'z': 2.0},
+          'rates': {'machine': 600, 'labor': 400, 'setup': 500, 'tool_change': 150, 'programming': 300, 'inspection': 200, 'finishing': 250, 'deburr': 100},
+        });
+      }
+      if (options.path == '/projects/project-1/estimate') {
+        return const MockResponse(200, {
+          'currency': 'INR',
+          'total': 1000,
+          'lines': [],
+          'per_piece': {'total_per_piece': 1000, 'machining_hours': 2, 'material_cost': 500},
+        });
+      }
+      if (options.path == '/projects/project-1/analysis') {
+        return const MockResponse(200, {
+          'geometry': {'bbox': {'min': {'x': 0, 'y': 0, 'z': 0}, 'max': {'x': 100, 'y': 50, 'z': 25}}},
+          'features': [],
+        });
+      }
       return const MockResponse(404, {'detail': 'not found'});
     });
     final api = ApiClient(dio: mockDio(adapter));
@@ -143,7 +170,10 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [apiClientProvider.overrideWithValue(api)],
+        overrides: [
+          apiClientProvider.overrideWithValue(api),
+          webSocketAutoConnectProvider.overrideWithValue(false),
+        ],
         child: MaterialApp.router(routerConfig: router),
       ),
     );
@@ -165,6 +195,6 @@ void main() {
       isTrue,
     );
     expect(find.text('Test bracket'), findsWidgets);
-    expect(find.text('Project record'), findsOneWidget);
+    expect(find.text('Upload project files'), findsOneWidget);
   });
 }

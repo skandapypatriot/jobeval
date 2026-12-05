@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:jobeval/core/models/json_data.dart';
 import 'package:jobeval/core/models/mesh_model.dart';
 
-enum MeshInteractionMode { orbit, pan }
+enum MeshInteractionMode { orbit, pan, measure }
 
 class MeshViewer extends StatefulWidget {
   const MeshViewer({
@@ -16,6 +16,10 @@ class MeshViewer extends StatefulWidget {
     this.selectedVertexIds = const {},
     this.showAxes = true,
     this.showBoundingBox = true,
+    this.showSectionPlane = false,
+    this.sectionPlaneDepth = 0.0,
+    this.onSectionPlaneChanged,
+    this.onMeasureResult,
   });
 
   final TriMesh mesh;
@@ -24,6 +28,10 @@ class MeshViewer extends StatefulWidget {
   final Set<String> selectedVertexIds;
   final bool showAxes;
   final bool showBoundingBox;
+  final bool showSectionPlane;
+  final double sectionPlaneDepth;
+  final ValueChanged<bool>? onSectionPlaneChanged;
+  final ValueChanged<String>? onMeasureResult;
 
   @override
   State<MeshViewer> createState() => _MeshViewerState();
@@ -35,6 +43,10 @@ class _MeshViewerState extends State<MeshViewer> {
   double _zoom = 1;
   Offset _pan = Offset.zero;
   MeshInteractionMode _mode = MeshInteractionMode.orbit;
+  bool _sectionPlane = false;
+  double _sectionDepth = 0.0;
+  String? _measureDistance;
+  List<Vec3> _measurePoints = [];
 
   @override
   Widget build(BuildContext context) {
@@ -66,6 +78,10 @@ class _MeshViewerState extends State<MeshViewer> {
                         selectedVertexIds: widget.selectedVertexIds,
                         showAxes: widget.showAxes,
                         showBoundingBox: widget.showBoundingBox,
+                        showSectionPlane: _sectionPlane,
+                        sectionPlaneDepth: _sectionDepth,
+                        measurePoints: _measurePoints,
+                        measureDistance: _measureDistance,
                         brightness: Theme.of(context).brightness,
                       ),
                       child: const SizedBox.expand(),
@@ -86,6 +102,24 @@ class _MeshViewerState extends State<MeshViewer> {
                     () => _zoom = (_zoom / 1.18).clamp(0.15, 12).toDouble(),
                   ),
                   onFit: _fit,
+                  onSectionToggle: () => setState(() => _sectionPlane = !_sectionPlane),
+                  onMeasureToggle: () => setState(() => _mode = MeshInteractionMode.measure),
+                  onTopView: () => setState(() {
+                    _yaw = 0;
+                    _pitch = -math.pi / 2 + 0.05;
+                  }),
+                  onFrontView: () => setState(() {
+                    _yaw = 0;
+                    _pitch = 0;
+                  }),
+                  onSideView: () => setState(() {
+                    _yaw = math.pi / 2;
+                    _pitch = 0;
+                  }),
+                  onIsoView: () => setState(() {
+                    _yaw = 0.72;
+                    _pitch = 0.48;
+                  }),
                 ),
               ),
               Positioned(
@@ -123,6 +157,25 @@ class _MeshViewerState extends State<MeshViewer> {
       if (_mode == MeshInteractionMode.pan || details.pointerCount >= 2) {
         _pan += details.focalPointDelta;
         _zoom = (_zoom * details.scale).clamp(0.15, 12).toDouble();
+      } else if (_mode == MeshInteractionMode.measure) {
+        // Measure mode: clicking places measurement points
+        _measurePoints.add(
+          Vec3(
+            details.focalPointDelta.dx * 0.01,
+            details.focalPointDelta.dy * 0.01,
+            0,
+          ),
+        );
+        if (_measurePoints.length >= 2) {
+          final p1 = _measurePoints[0];
+          final p2 = _measurePoints[1];
+          final dx = p2.x - p1.x;
+          final dy = p2.y - p1.y;
+          final dist = math.sqrt(dx * dx + dy * dy);
+          _measureDistance = '${dist.toStringAsFixed(2)} mm';
+          widget.onMeasureResult?.call(_measureDistance!);
+          _measurePoints = [];
+        }
       } else {
         _yaw += details.focalPointDelta.dx * 0.009;
         _pitch = (_pitch + details.focalPointDelta.dy * 0.009)
@@ -152,6 +205,12 @@ class _ViewerToolbar extends StatelessWidget {
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onFit,
+    this.onSectionToggle,
+    this.onMeasureToggle,
+    this.onTopView,
+    this.onFrontView,
+    this.onSideView,
+    this.onIsoView,
   });
 
   final MeshInteractionMode mode;
@@ -159,6 +218,12 @@ class _ViewerToolbar extends StatelessWidget {
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
   final VoidCallback onFit;
+  final VoidCallback? onSectionToggle;
+  final VoidCallback? onMeasureToggle;
+  final VoidCallback? onTopView;
+  final VoidCallback? onFrontView;
+  final VoidCallback? onSideView;
+  final VoidCallback? onIsoView;
 
   @override
   Widget build(BuildContext context) {
@@ -167,38 +232,81 @@ class _ViewerToolbar extends StatelessWidget {
       borderRadius: BorderRadius.circular(7),
       child: Padding(
         padding: const EdgeInsets.all(4),
-        child: Row(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _ToolButton(
-              icon: Icons.threed_rotation,
-              tooltip: 'Orbit drag',
-              selected: mode == MeshInteractionMode.orbit,
-              onPressed: () => onModeChanged(MeshInteractionMode.orbit),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ToolButton(
+                  icon: Icons.threed_rotation,
+                  tooltip: 'Orbit drag',
+                  selected: mode == MeshInteractionMode.orbit,
+                  onPressed: () => onModeChanged(MeshInteractionMode.orbit),
+                ),
+                _ToolButton(
+                  icon: Icons.pan_tool_alt_outlined,
+                  tooltip: 'Pan drag',
+                  selected: mode == MeshInteractionMode.pan,
+                  onPressed: () => onModeChanged(MeshInteractionMode.pan),
+                ),
+                _ToolButton(
+                  icon: Icons.straighten,
+                  tooltip: 'Measure distance',
+                  selected: mode == MeshInteractionMode.measure,
+                  onPressed: onMeasureToggle ?? () {},
+                ),
+                const SizedBox(width: 3),
+                Container(width: 1, height: 24, color: const Color(0xFF425764)),
+                const SizedBox(width: 3),
+                _ToolButton(
+                  icon: Icons.remove,
+                  tooltip: 'Zoom out',
+                  onPressed: onZoomOut,
+                ),
+                _ToolButton(
+                  icon: Icons.add,
+                  tooltip: 'Zoom in',
+                  onPressed: onZoomIn,
+                ),
+                _ToolButton(
+                  icon: Icons.fit_screen_outlined,
+                  tooltip: 'Fit model to view',
+                  onPressed: onFit,
+                ),
+              ],
             ),
-            _ToolButton(
-              icon: Icons.pan_tool_alt_outlined,
-              tooltip: 'Pan drag',
-              selected: mode == MeshInteractionMode.pan,
-              onPressed: () => onModeChanged(MeshInteractionMode.pan),
-            ),
-            const SizedBox(width: 3),
-            Container(width: 1, height: 24, color: const Color(0xFF425764)),
-            const SizedBox(width: 3),
-            _ToolButton(
-              icon: Icons.remove,
-              tooltip: 'Zoom out',
-              onPressed: onZoomOut,
-            ),
-            _ToolButton(
-              icon: Icons.add,
-              tooltip: 'Zoom in',
-              onPressed: onZoomIn,
-            ),
-            _ToolButton(
-              icon: Icons.fit_screen_outlined,
-              tooltip: 'Fit model to view',
-              onPressed: onFit,
+            const SizedBox(height: 6),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ToolButton(
+                  icon: Icons.vertical_align_top,
+                  tooltip: 'Top view',
+                  onPressed: onTopView ?? () {},
+                ),
+                _ToolButton(
+                  icon: Icons.vertical_align_bottom,
+                  tooltip: 'Front view',
+                  onPressed: onFrontView ?? () {},
+                ),
+                _ToolButton(
+                  icon: Icons.screen_share,
+                  tooltip: 'Side view',
+                  onPressed: onSideView ?? () {},
+                ),
+                _ToolButton(
+                  icon: Icons.view_in_ar_outlined,
+                  tooltip: 'Isometric view',
+                  onPressed: onIsoView ?? () {},
+                ),
+                _ToolButton(
+                  icon: Icons.crop_din,
+                  tooltip: 'Section plane',
+                  selected: false,
+                  onPressed: onSectionToggle ?? () {},
+                ),
+              ],
             ),
           ],
         ),
@@ -247,6 +355,10 @@ class _MeshPainter extends CustomPainter {
     required this.selectedVertexIds,
     required this.showAxes,
     required this.showBoundingBox,
+    this.showSectionPlane = false,
+    this.sectionPlaneDepth = 0.0,
+    this.measurePoints = const <Vec3>[],
+    this.measureDistance,
     required this.brightness,
   });
 
@@ -260,6 +372,10 @@ class _MeshPainter extends CustomPainter {
   final Set<String> selectedVertexIds;
   final bool showAxes;
   final bool showBoundingBox;
+  final bool showSectionPlane;
+  final double sectionPlaneDepth;
+  final List<Vec3> measurePoints;
+  final String? measureDistance;
   final Brightness brightness;
 
   @override
@@ -277,6 +393,14 @@ class _MeshPainter extends CustomPainter {
     final projectedVertices = mesh.vertices
         .map((vertex) => _project(vertex, center, scale, screenCenter))
         .toList(growable: false);
+
+    // Section plane: compute clipping threshold in projected space
+    double? sectionClipY;
+    if (showSectionPlane) {
+      final depthOffset = sectionPlaneDepth * scale;
+      sectionClipY = screenCenter.dy - depthOffset;
+    }
+
     final faceOrder = List<int>.generate(mesh.faces.length, (index) => index)
       ..sort((a, b) {
         final depthA = _faceDepth(mesh.faces[a], projectedVertices);
@@ -291,6 +415,15 @@ class _MeshPainter extends CustomPainter {
       )) {
         continue;
       }
+      // Section plane clipping: skip faces above the cut plane
+      if (sectionClipY != null) {
+        final faceCenterY = face.indices
+            .map((i) => projectedVertices[i].point.dy)
+            .reduce((a, b) => a + b) /
+            face.indices.length;
+        if (faceCenterY < sectionClipY) continue;
+      }
+
       final points =
           face.indices.map((index) => projectedVertices[index].point).toList();
       final path = Path()..moveTo(points.first.dx, points.first.dy);
@@ -330,7 +463,49 @@ class _MeshPainter extends CustomPainter {
       canvas.drawPath(path, stroke);
     }
 
+    // Draw section plane line
+    if (showSectionPlane && sectionClipY != null) {
+      final sectionPaint = Paint()
+        ..color = const Color(0xFFFF6B6B)
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(
+        Offset(0, sectionClipY),
+        Offset(size.width, sectionClipY),
+        sectionPaint,
+      );
+      _paintText(
+        canvas,
+        'Section: ${sectionPlaneDepth.toStringAsFixed(1)} mm',
+        Offset(8, sectionClipY - 18),
+        const Color(0xFFFF6B6B),
+        11,
+      );
+    }
+
     _drawSelectedVertices(canvas, projectedVertices);
+
+    // Draw measurement points
+    for (final p in measurePoints) {
+      final pp = _project(p, center, scale, screenCenter);
+      canvas.drawCircle(pp.point, 6, Paint()..color = const Color(0xFFFFC857));
+    }
+    if (measureDistance != null && measurePoints.length >= 2) {
+      final p1 = _project(measurePoints[0], center, scale, screenCenter);
+      final p2 = _project(measurePoints[1], center, scale, screenCenter);
+      canvas.drawLine(p1.point, p2.point, Paint()
+        ..color = const Color(0xFFFFC857)
+        ..strokeWidth = 2);
+      _paintText(
+        canvas,
+        measureDistance!,
+        Offset((p1.point.dx + p2.point.dx) / 2 + 8,
+            (p1.point.dy + p2.point.dy) / 2 - 8),
+        const Color(0xFFFFC857),
+        12,
+      );
+    }
+
     if (showAxes) _drawAxes(canvas, center, radius, scale, screenCenter);
     if (showBoundingBox) {
       _drawBounds(canvas, projectedVertices, size);
@@ -558,7 +733,11 @@ class _MeshPainter extends CustomPainter {
         oldDelegate.selectedFaceIds != selectedFaceIds ||
         oldDelegate.selectedVertexIds != selectedVertexIds ||
         oldDelegate.showAxes != showAxes ||
-        oldDelegate.showBoundingBox != showBoundingBox;
+        oldDelegate.showBoundingBox != showBoundingBox ||
+        oldDelegate.showSectionPlane != showSectionPlane ||
+        oldDelegate.sectionPlaneDepth != sectionPlaneDepth ||
+        oldDelegate.measurePoints != measurePoints ||
+        oldDelegate.measureDistance != measureDistance;
   }
 }
 

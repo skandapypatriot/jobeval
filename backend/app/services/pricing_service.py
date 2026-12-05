@@ -58,7 +58,7 @@ DEFAULT_GLOBAL_PRICING: dict[str, Any] = {
     "overhead_percent": 10.0,
     "margin_percent": 15.0,
     "contingency_percent": 5.0,
-    "tax_percent": 18.0,
+    "tax_percent": 0.0,
     "rates": {
         "machine": 600.0,
         "labor": 400.0,
@@ -100,13 +100,13 @@ class PricingService:
     def get_global_config(self) -> dict[str, Any]:
         row = self._get_row("global")
         if row is None:
-            return copy.deepcopy(DEFAULT_GLOBAL_PRICING)
+            return default_pricing_config()
         return self._normalise(copy.deepcopy(row.data))
 
     def get_project_config(self, project_id: str) -> dict[str, Any]:
         row = self._get_row("project", project_id)
         if row is None:
-            return copy.deepcopy(DEFAULT_GLOBAL_PRICING)
+            return default_pricing_config()
         return self._normalise(copy.deepcopy(row.data))
 
     def save_global_config(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -131,7 +131,7 @@ class PricingService:
 
     @staticmethod
     def _normalise(data: dict[str, Any]) -> dict[str, Any]:
-        result = copy.deepcopy(DEFAULT_GLOBAL_PRICING)
+        result = default_pricing_config()
         result.update(copy.deepcopy(data or {}))
         allowances = result.get("allowances") or {}
         if not isinstance(allowances, dict):
@@ -143,8 +143,13 @@ class PricingService:
             axis: float(allowances.get(axis, allowance_value)) for axis in ("x", "y", "z")
         }
         result["allowance_per_side_mm"] = float(allowance_value)
-        rates = dict(DEFAULT_GLOBAL_PRICING["rates"])
-        rates.update(result.get("rates") or {})
+        rates = dict(default_pricing_config()["rates"])
+        # Only override defaults with explicitly provided non-zero values.
+        # A value of 0 from the frontend means "not set" (empty text field),
+        # not "user explicitly wants zero cost."
+        for key, value in (result.get("rates") or {}).items():
+            if value is not None and value != 0:
+                rates[key] = value
         result["rates"] = rates
         result["quantity"] = max(1, int(result.get("quantity", 1)))
         result["minimum_quantity"] = max(1, int(result.get("minimum_quantity", 1)))
@@ -280,6 +285,23 @@ class PricingService:
             (analysis.get("geometry") or analysis.get("geometry_summary") or {}).get("bbox")
         )
         stock = self.calculate_stock(config, finished_bbox)
+        # --- Model dimensions and extra material needed in stock -------------
+        finished_size = _size_from_bbox(finished_bbox) if finished_bbox else {"x": 0.0, "y": 0.0, "z": 0.0}
+        required = stock.get("required_stock", {})
+        stock_size = {
+            "x": float(required.get("length_mm", 0.0) or 0.0),
+            "y": float(required.get("width_mm", 0.0) or 0.0),
+            "z": float(required.get("height_mm", 0.0) or 0.0),
+        }
+        extra_material_mm = {
+            axis: round(stock_size[axis] - finished_size[axis], 4)
+            for axis in ("x", "y", "z")
+        }
+        finished_volume_mm3 = finished_size["x"] * finished_size["y"] * finished_size["z"]
+        stock_volume_mm3 = float(stock.get("stock_volume_mm3", 0.0) or 0.0)
+        extra_volume_mm3 = round(max(0.0, stock_volume_mm3 - finished_volume_mm3), 4)
+        density = _number(config.get("density_kg_m3"), 2700.0) or 2700.0
+        extra_weight_kg = round(extra_volume_mm3 * density / 1_000_000_000.0, 6)
         requested_quantity = int(config.get("quantity", 1))
         minimum_quantity = int(config.get("minimum_quantity", 1))
         charged_quantity = max(requested_quantity, minimum_quantity)
@@ -360,6 +382,8 @@ class PricingService:
             warnings.append(
                 "Material price is missing; material cost is unpriced rather than zero."
             )
+        # Capture total material cost for prominent display in the estimate.
+        material_cost_total = material_subtotal
         material_override = _number((config.get("overrides") or {}).get("material"))
         line(
             "material",
@@ -400,10 +424,28 @@ class PricingService:
             rate = _number(
                 operation_rates.get(op_id), _number(operation_rates.get(op_type), machine_rate)
             )
-            subtotal = minutes / 60.0 * rate * charged_quantity if rate is not None else None
+            # Skip operations with no rate (0 or None) unless explicitly overridden
             override = _number(fixed_overrides.get(op_id), _number(fixed_overrides.get(op_type)))
+            if rate is None or rate == 0:
+                if override is not None:
+                    override *= charged_quantity
+                    line(
+                        f"operation:{op_id}",
+                        f"Operation: {op_type}",
+                        minutes,
+                        "min",
+                        override / charged_quantity if charged_quantity > 0 else 0,
+                        "machine_hour",
+                        "override",
+                        None,
+                        override=override,
+                        calculated=None,
+                        source="operation",
+                    )
+                continue
             if override is not None:
                 override *= charged_quantity
+            subtotal = minutes / 60.0 * rate * charged_quantity
             line(
                 f"operation:{op_id}",
                 f"Operation: {op_type}",
@@ -435,12 +477,26 @@ class PricingService:
                 # These are not durations in the default plan; users can set a
                 # rate and a duration in operation overrides/plan fields.
                 minutes = float(plan.get(f"{key}_time_min", 0.0) or 0.0)
-            if rate is None:
-                warnings.append(
-                    f"{key.replace('_', ' ').title()} rate is missing; this cost is unpriced rather than zero."
-                )
-            subtotal = minutes / 60.0 * rate * charged_quantity if rate is not None else None
+            # Skip support rates with no rate (0 or None) unless overridden
             override = _number(overrides.get(key))
+            if rate is None or rate == 0:
+                if override is not None:
+                    line(
+                        key,
+                        key.replace("_", " ").title(),
+                        minutes,
+                        "min",
+                        override / charged_quantity if charged_quantity > 0 else 0,
+                        "hour",
+                        "override",
+                        None,
+                        override=override,
+                        calculated=None,
+                    )
+                continue
+            if override is not None:
+                override *= charged_quantity
+            subtotal = minutes / 60.0 * rate * charged_quantity
             line(
                 key,
                 key.replace("_", " ").title(),
@@ -579,6 +635,18 @@ class PricingService:
             "charged_quantity": charged_quantity,
             "pricing": config,
             "stock": stock,
+            "model_dimensions_mm": finished_size,
+            "extra_material_needed_mm": extra_material_mm,
+            "extra_material_volume_mm3": extra_volume_mm3,
+            "extra_material_weight_kg": extra_weight_kg,
+            "material_cost": money(material_cost_total),
+            "labour_hours": round(total_hours, 2),
+            "labour_minutes": round(total_machining_minutes, 2),
+            "material_dimensions_text": (
+                f"{finished_size['x']:g}x{finished_size['y']:g}x{finished_size['z']:g}mm"
+                if all(finished_size[a] > 0 for a in ("x", "y", "z"))
+                else None
+            ),
             "lines": lines,
             "excluded_operations": excluded_operations,
             "base_total": money(base_total),
@@ -608,4 +676,49 @@ class PricingService:
 
 
 def default_pricing_config() -> dict[str, Any]:
-    return copy.deepcopy(DEFAULT_GLOBAL_PRICING)
+    """Return the global pricing defaults, honouring live server settings.
+
+    ``DEFAULT_GLOBAL_PRICING`` is the structural template; the actual rates and
+    material values come from ``Settings`` so edits made through the Config API
+    take effect on the next estimate without a restart.
+    """
+    data = copy.deepcopy(DEFAULT_GLOBAL_PRICING)
+    try:
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        rate_mapping = {
+            "machine": settings.DEFAULT_MACHINE_RATE,
+            "labor": settings.DEFAULT_LABOR_RATE,
+            "setup": settings.DEFAULT_SETUP_RATE,
+            "tool_change": settings.DEFAULT_TOOL_CHANGE_RATE,
+            "programming": settings.DEFAULT_PROGRAMMING_RATE,
+            "inspection": settings.DEFAULT_INSPECTION_RATE,
+            "finishing": settings.DEFAULT_FINISHING_RATE,
+            "deburr": settings.DEFAULT_DEBURR_RATE,
+        }
+        # A zero rate means "not configured"; keep the template value so the
+        # estimate does not silently produce free machining.
+        data["rates"] = {
+            key: float(value) if float(value) > 0 else float(data["rates"][key])
+            for key, value in rate_mapping.items()
+        }
+        data.update(
+            {
+                "density_kg_m3": float(settings.DEFAULT_MATERIAL_DENSITY_KG_M3),
+                "price": float(settings.DEFAULT_MATERIAL_PRICE_PER_KG),
+                "price_per_kg": float(settings.DEFAULT_MATERIAL_PRICE_PER_KG),
+                "currency": settings.DEFAULT_CURRENCY,
+                "tax_percent": float(settings.TAX_PERCENT),
+                "overhead_percent": float(settings.OVERHEAD_PERCENT),
+                "margin_percent": float(settings.MARGIN_PERCENT),
+                "contingency_percent": float(settings.CONTINGENCY_PERCENT),
+                "allowances": {
+                    axis: float(settings.DEFAULT_ALLOWANCE_MM) for axis in ("x", "y", "z")
+                },
+                "allowance_per_side_mm": float(settings.DEFAULT_ALLOWANCE_MM),
+            }
+        )
+    except Exception:  # pragma: no cover - settings import should always work
+        pass
+    return data

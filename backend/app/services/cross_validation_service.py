@@ -120,42 +120,87 @@ class CrossValidationService:
             summary[status] = summary.get(status, 0) + 1
 
         tolerance = float(self.tolerances.get("dimension_mm", 0.5))
+        # Collect drawing dimensions with their names for matching.
+        drawing_dims: list[dict[str, Any]] = []
         for name in ("length", "width", "height"):
             drawing_dimension = self._drawing_dimension(
                 dimensions, name, exclude_ids=used_dimension_ids
             )
             if drawing_dimension is not None:
+                drawing_dims.append((name, drawing_dimension))
                 used_dimension_ids.add(drawing_dimension.get("id", ""))
-            model_value = bbox.get(name)
-            drawing_value = drawing_dimension.get("value") if drawing_dimension else None
-            if drawing_value is not None and model_value:
-                difference = abs(float(drawing_value) - float(model_value))
-                status = "match" if difference <= tolerance else "mismatch"
+
+        model_vals = {
+            "length": bbox.get("length"),
+            "width": bbox.get("width"),
+            "height": bbox.get("height"),
+        }
+        # Treat zero model dimensions as absent (degenerate part).
+        model_vals = {k: v for k, v in model_vals.items() if v is not None and v != 0}
+
+        # Build a list of matched (drawing_name, drawing_value, model_value, model_name) pairs.
+        # First pass: match by name (drawing "length" ↔ model x-axis). A zero model
+        # value means no model dimension for that axis → drawing_only.
+        used_model_axes: set[str] = set()
+        matched_pairs: list[tuple[str, float | None, float | None, str, str]] = []
+
+        for dname, ddim in drawing_dims:
+            dval = ddim.get("value")
+            if dval is None:
+                continue
+            mval = model_vals.get(dname)
+            if mval is not None:
+                # Both drawing and model have this axis → compare values.
+                matched_pairs.append((dname, float(dval), float(mval), dname, dname))
+                used_model_axes.add(dname)
+            else:
+                # Model has no value for this axis → drawing_only.
+                matched_pairs.append((dname, float(dval), None, dname, dname))
+
+        # Second pass: any remaining unmatched drawing dimensions → drawing_only.
+        for dname, ddim in drawing_dims:
+            if any(p[0] == dname for p in matched_pairs):
+                continue
+            dval = ddim.get("value")
+            if dval is not None:
+                matched_pairs.append((dname, float(dval), None, dname, dname))
+
+        # Third pass: model axes with no matching drawing dimension → model_only.
+        for mname, mval in model_vals.items():
+            if mname in used_model_axes:
+                continue
+            matched_pairs.append((mname, None, float(mval), mname, mname))
+
+        # Evaluate each matched pair as match/mismatch.
+        for dname, dval, mval, dlabel, mlabel in matched_pairs:
+            if dval is None and mval is not None:
                 add(
-                    f"overall_{name}",
-                    round(float(drawing_value), 4),
-                    round(float(model_value), 4),
-                    status,
+                    f"overall_{mlabel}",
+                    None,
+                    float(mval),
+                    "model_only",
                     tolerance,
-                    f"Drawing {drawing_value} mm, model {model_value:.4f} mm, difference {difference:.4f} mm.",
+                    f"Dimension appears in the model but not on the drawing.",
                 )
-            elif drawing_value is not None:
+            elif mval is None and dval is not None:
                 add(
-                    f"overall_{name}",
-                    drawing_value,
+                    f"overall_{dlabel}",
+                    float(dval),
                     None,
                     "drawing_only",
                     tolerance,
-                    "Dimension appears on the drawing but not in the model.",
+                    f"Dimension appears on the drawing but not in the model.",
                 )
-            elif model_value:
+            else:
+                diff = abs(float(dval) - float(mval))
+                status = "match" if diff <= tolerance else "mismatch"
                 add(
-                    f"overall_{name}",
-                    None,
-                    round(float(model_value), 4),
-                    "model_only",
+                    f"overall_{dlabel}",
+                    float(dval),
+                    float(mval),
+                    status,
                     tolerance,
-                    "Dimension appears in the model but not on the drawing.",
+                    f"Drawing {float(dval)} mm, model {float(mval):.4f} mm, difference {diff:.4f} mm.",
                 )
 
         drawing_holes = [d for d in dimensions if d.get("type") in {"diameter", "thread"}]

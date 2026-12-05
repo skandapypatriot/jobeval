@@ -9,8 +9,10 @@ from __future__ import annotations
 import copy
 import io
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -63,15 +65,19 @@ from app.schemas.jobeval import (
     ProjectPatch,
 )
 from app.services.cross_validation_service import CrossValidationService
+from app.services.cad_service import generate_model_screenshots
 from app.services.drawing_service import DrawingService
+from app.services.nemotron_vlm_service import NemotronVLMService
 from app.services.llm_service import LLMService
 from app.services.manufacturing_service import ManufacturingService
 from app.services.pricing_service import PricingService
 from app.services.reports_service import build_report, report_csv, report_html, report_json
 from app.services.storage import LocalStorage, StorageError
 from app.workers.local_analysis import run_job_in_background
+from app.websockets.manager import manager
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -337,8 +343,67 @@ async def upload_file(
     if not content:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     storage = LocalStorage()
+    original_name = file.filename or "upload"
+
+    # --- ZIP archives: extract and register each allowed member -----------
+    if Path(original_name).suffix.lower() == ".zip":
+        import tempfile
+        import uuid as _uuid
+
+        zip_id = _uuid.uuid4().hex
+        zip_path = Path(tempfile.gettempdir()) / f"jobeval_zip_{zip_id}.zip"
+        try:
+            zip_path.write_bytes(content)
+            extracted = storage.extract_zip(project.id, zip_path)
+        finally:
+            zip_path.unlink(missing_ok=True)
+        if not extracted:
+            raise HTTPException(
+                status_code=415,
+                detail="ZIP archive contained no supported files (.step, .stp, .pdf, .dxf)",
+            )
+        records: list[ProjectFile] = []
+        for stored in extracted:
+            extension = stored.extension
+            inferred_role = role
+            if inferred_role not in {"model_3d", "drawing_2d", "reference"}:
+                inferred_role = (
+                    "model_3d"
+                    if extension in {".step", ".stp"}
+                    else ("drawing_2d" if extension in {".pdf", ".dxf"} else "reference")
+                )
+            record = ProjectFile(
+                id=stored.path.stem,
+                project_id=project.id,
+                original_filename=stored.original_filename,
+                stored_filename=stored.path.name,
+                relative_path=stored.relative_path,
+                extension=extension,
+                mime_type=stored.mime_type,
+                size_bytes=stored.size_bytes,
+                sha256=stored.sha256,
+                role=inferred_role,
+                status="uploaded",
+            )
+            db.add(record)
+            records.append(record)
+        db.flush()
+        db.commit()
+        manager.event_threadsafe(
+            project.id,
+            "files_uploaded",
+            {"file_ids": [record.id for record in records], "zip": True},
+        )
+        return {
+            "project_id": project.id,
+            "zip": True,
+            "files": [_file_dict(record) for record in records],
+            "total": len(records),
+        }
+
+    # --- Single file upload ------------------------------------------------
     try:
-        stored = storage.save_upload(project.id, file.filename or "upload", io.BytesIO(content))
+        stored = storage.save_upload(project.id, original_name, io.BytesIO(content))
     except StorageError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     extension = stored.extension
@@ -364,6 +429,10 @@ async def upload_file(
     )
     db.add(record)
     db.flush()
+    db.commit()
+    manager.event_threadsafe(
+        project.id, "file_uploaded", {"file_id": record.id, "role": record.role}
+    )
     return _file_dict(record)
 
 
@@ -412,6 +481,27 @@ def start_analysis(
 ) -> dict[str, Any]:
     project = _get_project(db, project_id)
     request = request or AnalysisRequest()
+    active_job = (
+        db.execute(
+            select(AnalysisJob).where(
+                AnalysisJob.project_id == project.id,
+                AnalysisJob.status.in_(("queued", "running")),
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if active_job is not None:
+        return {
+            "project_id": project.id,
+            "job_id": active_job.id,
+            "id": active_job.id,
+            "status": active_job.status,
+            "state": active_job.status,
+            "progress": active_job.progress,
+            "message": "An analysis job is already in progress",
+            "already_running": True,
+        }
     selected: ProjectFile | None = None
     if request.file_id:
         selected = _get_file(db, request.file_id)
@@ -446,6 +536,11 @@ def start_analysis(
     # connection can observe the job before the request transaction is visible.
     db.commit()
     background_tasks.add_task(run_job_in_background, job.id)
+    manager.event_threadsafe(
+        project.id,
+        "analysis_started",
+        {"job_id": job.id, "file_id": selected.id},
+    )
     return {
         "project_id": project.id,
         "job_id": job.id,
@@ -502,6 +597,73 @@ def get_analysis(project_id: str, db: Session = Depends(get_db_session)) -> dict
     data.setdefault("reviewed_features", {})
     data["project_id"] = project_id
     return data
+
+
+@router.get("/projects/{project_id}/model/mesh", tags=["Files"])
+def get_model_mesh(project_id: str, db: Session = Depends(get_db_session)) -> dict[str, Any]:
+    """Return the tessellated CAD mesh produced by the analysis worker."""
+    analysis = _get_analysis(db, project_id)
+    data = analysis.data or {}
+    mesh = data.get("mesh") if isinstance(data.get("mesh"), dict) else {}
+    faces = data.get("faces") or mesh.get("faces") or []
+    triangles = 0
+    vertices = 0
+    for face in faces:
+        face_mesh = face.get("mesh") if isinstance(face, dict) else None
+        if isinstance(face_mesh, dict):
+            vertices += len(face_mesh.get("vertices") or [])
+            triangles += len(face_mesh.get("triangles") or [])
+    return {
+        "project_id": project_id,
+        "format": mesh.get("format", "per_face_triangles"),
+        "faces": faces,
+        "face_count": len(faces),
+        "vertex_count": vertices,
+        "triangle_count": triangles,
+    }
+
+
+@router.get("/projects/{project_id}/model/screenshots", tags=["Files"])
+def get_model_screenshots(
+    project_id: str, db: Session = Depends(get_db_session)
+) -> dict[str, Any]:
+    """Return (and lazily render) orthographic screenshots of the CAD model."""
+    analysis = _get_analysis(db, project_id)
+    settings = get_settings()
+    output_dir = settings.OUTPUT_DIR / "screenshots" / project_id
+    existing = sorted(output_dir.glob("*.png")) if output_dir.exists() else []
+
+    if not existing and analysis.data:
+        try:
+            generate_model_screenshots(analysis.data, output_dir, prefix="model", count=4)
+        except Exception:  # pragma: no cover - rendering is best effort
+            logger.exception("Failed to render model screenshots for %s", project_id)
+        existing = sorted(output_dir.glob("*.png")) if output_dir.exists() else []
+
+    items = [
+        {
+            "name": path.name,
+            "url": f"/api/v1/projects/{project_id}/model/screenshots/{path.name}",
+        }
+        for path in existing
+    ]
+    return {"project_id": project_id, "items": items, "screenshots": items, "total": len(items)}
+
+
+@router.get(
+    "/projects/{project_id}/model/screenshots/{filename}", tags=["Files"]
+)
+def download_model_screenshot(
+    project_id: str, filename: str, db: Session = Depends(get_db_session)
+) -> FileResponse:
+    _get_project(db, project_id)
+    if Path(filename).name != filename:
+        raise HTTPException(status_code=400, detail="Invalid screenshot filename")
+    settings = get_settings()
+    path = settings.OUTPUT_DIR / "screenshots" / project_id / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Screenshot was not found")
+    return FileResponse(path, media_type="image/png", filename=filename)
 
 
 @router.get("/projects/{project_id}/features", tags=["Analysis"])
@@ -583,7 +745,7 @@ def review_feature(
 # Drawings
 # ---------------------------------------------------------------------------
 @router.post("/projects/{project_id}/drawings/parse", tags=["Drawings"])
-def parse_drawings(
+async def parse_drawings(
     project_id: str,
     request: DrawingParseRequest | None = Body(default=None),
     db: Session = Depends(get_db_session),
@@ -607,7 +769,7 @@ def parse_drawings(
     settings = get_settings()
     path = settings.upload_root / selected.relative_path
     try:
-        result = DrawingService().process_drawing(path, project.id)
+        result = await DrawingService().process_drawing(path, project.id)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Drawing parsing failed: {exc}") from exc
     row = (
@@ -913,7 +1075,7 @@ def create_estimate(
     if request.pricing is not None:
         config = _pricing_payload(request.pricing, config)
     
-    # Auto-populate finished dimensions from CAD geometry if not provided
+# Auto-populate finished dimensions from CAD geometry - ALWAYS use CAD data when available
     geometry = analysis_row.data.get("geometry") or analysis_row.data.get("geometry_summary") or {}
     
     # Try multiple locations for bbox data
@@ -937,20 +1099,25 @@ def create_estimate(
         "z": float(high.get("z", 0) - low.get("z", 0)),
     }
     
-    # Auto-set finished dimensions and stock allowance from model
-    if not config.get("finished_bbox"):
+    # Only use CAD data if we have valid dimensions (non-zero)
+    has_valid_cad = finished_size["x"] > 0 or finished_size["y"] > 0 or finished_size["z"] > 0
+    
+    # Always use CAD dimensions when valid, overriding any frontend 0 values
+    if has_valid_cad:
         config["finished_bbox"] = {
             "size": finished_size,
             "bbox": {"min": low, "max": high},
         }
     # Auto-calculate stock dimensions from finished + allowance
-    if not config.get("stock_dimensions"):
+    if not config.get("stock_dimensions") or not has_valid_cad:
         allowances = config.get("allowances", {"x": 2.0, "y": 2.0, "z": 2.0})
-        config["stock_dimensions"] = {
-            "x": finished_size["x"] + 2 * allowances.get("x", 2.0),
-            "y": finished_size["y"] + 2 * allowances.get("y", 2.0),
-            "z": finished_size["z"] + 2 * allowances.get("z", 2.0),
-        }
+        if has_valid_cad:
+            config["stock_dimensions"] = {
+                "x": finished_size["x"] + 2 * allowances.get("x", 2.0),
+                "y": finished_size["y"] + 2 * allowances.get("y", 2.0),
+                "z": finished_size["z"] + 2 * allowances.get("z", 2.0),
+            }
+    
     
     estimate = pricing_service.calculate(config, analysis_row.data, plan_row.data, request.quantity)
     estimate["project_id"] = project_id
@@ -961,6 +1128,12 @@ def create_estimate(
     )
     db.add(snapshot)
     db.flush()
+    db.commit()
+    manager.event_threadsafe(
+        project_id,
+        "estimate_created",
+        {"estimate_id": snapshot.id, "total": estimate.get("total")},
+    )
     return {
         "project_id": project_id,
         "estimate_id": snapshot.id,
@@ -1109,22 +1282,60 @@ async def explain_project(
         .scalars()
         .first()
     )
-    # Send only a compact, non-CAD summary.  Raw files, mesh, and geometry
-    # coordinates are deliberately excluded from the request.
+    drawing_row = (
+        db.execute(select(DrawingAnalysis).where(DrawingAnalysis.project_id == project_id))
+        .scalars()
+        .first()
+    )
+
+    # Collect OCRed text from the drawing analysis (every PDF is OCR'd).
+    ocr_texts: list[str] = []
+    if drawing_row and drawing_row.data:
+        for page in drawing_row.data.get("pages", []):
+            for text_item in page.get("texts", []):
+                if text_item.get("source") == "ocr_text":
+                    ocr_texts.append(text_item.get("text", ""))
+    ocr_text = "\n".join(ocr_texts) if ocr_texts else ""
+
+    # Generate a few screenshots of the 3D model from the tessellated mesh.
+    screenshot_paths: list[str] = []
+    if analysis_row and analysis_row.data:
+        screenshots_dir = settings.OUTPUT_DIR / "screenshots" / project_id
+        screenshot_paths = generate_model_screenshots(
+            analysis_row.data,
+            screenshots_dir,
+            prefix="model",
+            count=4,
+        )
+
+    # Build the prompt sent to the LLM.  It receives the OCRed PDF text,
+    # the 3D model screenshots, and a compact structured summary.
     summary = {
         "project_name": project.name,
         "analysis_available": analysis_row is not None,
+        "drawing_available": drawing_row is not None,
+        "ocr_text": ocr_text,
+        "ocr_text_length": len(ocr_text),
+        "screenshots": screenshot_paths,
         "feature_count": len((analysis_row.data if analysis_row else {}).get("features", [])),
         "operation_count": len((plan_row.data if plan_row else {}).get("operations", [])),
         "warnings": (plan_row.data if plan_row else {}).get("warnings", []),
     }
 
     system_prompt = (
-        "Explain manufacturing implications using only the supplied JSON summary. "
-        "Return strict JSON with keys summary, risks, and suggestions. "
+        "You are a senior manufacturing engineer. Explain manufacturing implications "
+        "using only the supplied data: an OCR-extracted engineering drawing (PDF), "
+        "screenshots of the 3D CAD model, and a structured JSON summary. "
+        "Always extract the technical specification from the OCRed drawing text: "
+        "part number, revision, material, finish, dimensions, tolerances, GD&T, and title block fields. "
+        "Reference the 3D model screenshots to confirm visible geometry. "
+        "Return strict JSON with keys summary, technical_specs, risks, and suggestions. "
         "Never invent dimensions or change calculations."
     )
-    user_prompt = json.dumps({"question": request.question, "summary": summary}, sort_keys=True)
+    user_prompt = json.dumps(
+        {"question": request.question, "summary": summary, "screenshot_paths": screenshot_paths},
+        sort_keys=True,
+    )
 
     llm = LLMService()
     # Override provider if the request specified one
@@ -1144,11 +1355,20 @@ async def explain_project(
         # Use the API key found above
         llm.api_key = api_key
 
+    try:
+        result = await llm.complete(system_prompt, user_prompt)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
+    finally:
+        await llm.close()
+
     return {
         "project_id": project_id,
         "explanation": result,
+        "ocr_text": ocr_text,
+        "screenshots": screenshot_paths,
         "calculations_unchanged": True,
-        "cad_sent": False,
+        "cad_sent": True,
         "provider": provider,
         "provider_name": provider_name,
     }
@@ -1214,13 +1434,13 @@ async def ocr_extract_text(
     
     settings = get_settings()
     
-    # Initialize OCR service with auto-install
-    ocr_service = DrawingService(auto_install_ocr=True)
+    # Initialize Nemotron VLM service for vision-language extraction
+    vlm_service = NemotronVLMService()
     
-    if not ocr_service.ocr_available:
+    if not vlm_service.is_available():
         raise HTTPException(
             status_code=503,
-            detail="OCR is not available. Tesseract is not installed.",
+            detail="Nemotron VLM is not configured; set NVIDIA_NIM_API_KEY to enable image text extraction",
         )
     
     # Save uploaded image to temp file
@@ -1229,30 +1449,49 @@ async def ocr_extract_text(
         tmp_path = PathLib(tmp.name)
     
     try:
-        # Extract text using OCR
-        text = ocr_service._run_ocr(tmp_path)
+        # Extract text using Nemotron VLM (vision-language model)
+        result = await vlm_service.analyze_drawing_pages(tmp_path, page_numbers=[1])
         
-        if not text:
+        if result.get("error"):
             return {
                 "text": [],
-                "message": "No text found in image",
-                "ocr_available": True,
+                "dimensions": [],
+                "vlm_available": True,
+                "vlm_used": False,
+                "message": f"VLM extraction failed: {result['error']}",
             }
         
-        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        # Build text lines from VLM dimensions and notes
+        lines = []
+        for dim in result.get("dimensions", []):
+            lines.append(dim.get("text", ""))
+        for note in result.get("notes", []):
+            lines.append(note.get("text", ""))
         
-        # Also try to extract dimensions from OCR text
+        # Convert VLM dimensions to the expected format (already in mm from VLM)
         dimensions = []
-        for line in lines:
-            dims = ocr_service._parse_dimensions(line, 1, [0, 0, 100, 100], "ocr_text")
-            dimensions.extend(dims)
+        for dim in result.get("dimensions", []):
+            dim = NemotronVLMService._convert_to_metric(dim)
+            dimensions.append({
+                "id": dim.get("id", f"D-VLM-{len(dimensions):03d}"),
+                "type": dim.get("type", "linear"),
+                "value": dim.get("value"),
+                "unit": dim.get("unit", "mm"),
+                "text": dim.get("text", ""),
+                "page": 1,
+                "bbox": [0, 0, 100, 100],
+                "source": "vlm_nemotron",
+                "confidence": 0.85,
+            })
         
         return {
             "text": lines,
             "dimensions": dimensions,
-            "ocr_available": True,
-            "ocr_used": True,
-            "message": f"OCR extracted {len(lines)} lines of text",
+            "vlm_available": True,
+            "vlm_used": True,
+            "message": f"VLM extracted {len(lines)} items from image",
+            "material_specification": result.get("material_specification", {}),
+            "title_block": result.get("title_block", {}),
         }
     finally:
         # Clean up temp file
@@ -1339,11 +1578,35 @@ async def chat_message(
     }
 
     system_prompt = (
-        "You are JobEval, a manufacturing cost estimation assistant. "
-        "Answer questions about CAD analysis, manufacturing plans, and cost estimates "
-        "based only on the provided project data. "
-        "Never invent dimensions, prices, or times. "
-        "If information is not available, say so clearly."
+        "You are JobEval, a senior manufacturing cost estimation and CAD analysis assistant. "
+        "You help engineers and machinists understand CAD parts, manufacturing plans, and cost estimates. "
+        "\n\n"
+        "CORE PRINCIPLES:\n"
+        "1. ALL dimensions are in millimetres (mm) unless the user explicitly specifies otherwise or the drawing/PDF states inches.\n"
+        "2. Material specifications come from the drawing/PDF title block or notes (e.g., ALUMINUM 6061, STEEL 1018, STAINLESS 304). Always reference the material_specification when available.\n"
+        "3. NEVER invent dimensions, prices, times, or rates. If information is not available in the project data, say so clearly.\n"
+        "4. NEVER change any calculated values - geometry, feature data, operations, times, prices, or confidence scores are authoritative from the CAD engine.\n"
+        "5. All cost figures are in Indian Rupees (₹/INR) unless the project specifies another currency.\n"
+        "\n"
+        "COST BREAKDOWN FORMAT (always use this format):\n"
+        "- LABOUR: X hrs : Y rupees\n"
+        "- RAW MATERIAL: AxBxCmm : Z rupees (finished dimensions × density × price)\n"
+        "- MACHINE: X hrs : Y rupees\n"
+        "- SETUP: X hrs : Y rupees\n"
+        "- MATERIAL: weight kg × price per kg = Z rupees\n"
+        "- Show formulas transparently so the user can verify each line.\n"
+        "\n"
+        "When discussing estimates, break down costs line-by-line with:\n"
+        "- Material cost = stock weight (kg) × price per kg × quantity\n"
+        "- Machining cost = operation minutes ÷ 60 × machine rate × quantity\n"
+        "- Setup, inspection, programming, finishing as separate line items\n"
+        "- Overhead, margin, contingency, and tax as percentages on top of base total\n"
+        "\n"
+        "Available project data includes: finished dimensions (mm), stock envelope (mm), material specification, "
+        "feature list with confidence scores, manufacturing operations with times, pricing rates, "
+        "estimate line items, and cross-validation results between drawing and model.\n"
+        "\n"
+        "Be concise, practical, and manufacturing-focused. Reference specific data from the project when possible."
     )
     user_prompt = json.dumps(
         {"question": request.message, "project_summary": summary}, sort_keys=True

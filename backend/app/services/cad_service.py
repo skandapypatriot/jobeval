@@ -358,3 +358,79 @@ class CADService:
     # Compatibility with the original scaffold's method name.
     def process_cad_file(self, file_path: Path, project_id: Any) -> dict[str, Any]:
         return self.process_step(Path(file_path), str(project_id))
+
+
+def generate_model_screenshots(
+    analysis: dict[str, Any],
+    output_dir: Path,
+    prefix: str = "model_view",
+    count: int = 4,
+) -> list[str]:
+    """Render a few screenshots of the 3D model from different view angles.
+
+    Uses the per-face tessellation stored in ``analysis["faces"]`` (vertices +
+    triangles) and matplotlib to produce orthographic-style PNG images.  Returns
+    the list of saved file paths.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    faces = analysis.get("faces") or analysis.get("mesh", {}).get("faces") or []
+    if not faces:
+        return []
+
+    # Collect all triangles from all faces.
+    all_tris: list[list[tuple[float, float, float]]] = []
+    for face in faces:
+        mesh = face.get("mesh") or {}
+        vertices = mesh.get("vertices") or []
+        triangles = mesh.get("triangles") or []
+        vmap = {i: (v["x"], v["y"], v["z"]) for i, v in enumerate(vertices)}
+        for tri in triangles:
+            if len(tri) == 3:
+                all_tris.append([vmap[i] for i in tri])
+
+    if not all_tris:
+        return []
+
+    # View angles: (elev, azim) for top, front, side, isometric.
+    views = [
+        (90, 0, "top"),
+        (0, 0, "front"),
+        (0, 90, "side"),
+        (30, 45, "isometric"),
+    ][:count]
+
+    saved: list[str] = []
+    for elev, azim, label in views:
+        fig = plt.figure(figsize=(6, 6))
+        ax = fig.add_subplot(111, projection="3d")
+        collection = Poly3DCollection(all_tris, linewidths=0.5, alpha=0.9)
+        collection.set_facecolor("#4a90e2")
+        collection.set_edgecolor("#2c5282")
+        ax.add_collection3d(collection)
+
+        # Set axis limits from all triangles.
+        xs = [p[0] for tri in all_tris for p in tri]
+        ys = [p[1] for tri in all_tris for p in tri]
+        zs = [p[2] for tri in all_tris for p in tri]
+        ax.set_xlim(min(xs), max(xs))
+        ax.set_ylim(min(ys), max(ys))
+        ax.set_zlim(min(zs), max(zs))
+
+        ax.view_init(elev=elev, azim=azim)
+        ax.set_axis_off()
+        ax.set_title(f"{label.capitalize()} view", fontsize=12)
+
+        out_path = output_dir / f"{prefix}_{label}.png"
+        plt.savefig(str(out_path), dpi=150, bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
+        saved.append(str(out_path))
+
+    return saved

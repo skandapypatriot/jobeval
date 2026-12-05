@@ -1,0 +1,17 @@
+{
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@playwright/mcp@latest",
+          "--vision",
+          "--viewport-size",
+          "1280,720"
+        ]
+      }
+    }
+  }
+}

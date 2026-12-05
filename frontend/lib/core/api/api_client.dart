@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:jobeval/core/api/api_config.dart';
 import 'package:jobeval/core/api/api_exception.dart';
@@ -10,8 +12,8 @@ class ApiClient {
               BaseOptions(
                 baseUrl: baseUrl ?? ApiConfig.baseUrl,
                 connectTimeout: const Duration(seconds: 20),
-                receiveTimeout: const Duration(seconds: 90),
-                sendTimeout: const Duration(seconds: 90),
+                receiveTimeout: const Duration(seconds: 300),
+                sendTimeout: const Duration(seconds: 300),
                 headers: const {
                   'Accept': 'application/json',
                 },
@@ -293,12 +295,17 @@ class ApiClient {
     );
   }
 
-  Future<JsonMap> getEstimate(String projectId) {
-    return _requestMap(
+  Future<JsonMap> getEstimate(String projectId) async {
+    final response = await _requestMap(
       () => _dio.get<dynamic>('/projects/$projectId/estimate'),
       action: 'Load saved estimate',
       projectId: projectId,
     );
+    // The endpoint returns a history wrapper (`items`/`latest`); the UI needs
+    // the most recent estimate snapshot.
+    final latest = response['latest'];
+    if (latest is Map) return JsonData.map(latest);
+    return response;
   }
 
   Future<JsonMap> getReport(String projectId, {required String format}) {
@@ -323,6 +330,24 @@ class ApiClient {
     return _requestMap(
       () => _dio.put<dynamic>('/settings/pricing', data: pricing),
       action: 'Save global pricing defaults',
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Configuration
+  // ---------------------------------------------------------------------------
+
+  Future<JsonMap> getConfig() {
+    return _requestMap(
+      () => _dio.get<dynamic>('/config'),
+      action: 'Load server configuration',
+    );
+  }
+
+  Future<JsonMap> putConfig(JsonMap config) {
+    return _requestMap(
+      () => _dio.put<dynamic>('/config', data: config),
+      action: 'Save server configuration',
     );
   }
 
@@ -362,10 +387,37 @@ class ApiClient {
 
   Future<JsonMap> getFileViewUrl(String fileId) {
     return _requestMap(
-      () => _dio.get<dynamic>('/files/$fileId/view'),
+      () => _dio.get<dynamic>('/files/$fileId'),
       action: 'View file',
       fileName: fileId,
     );
+  }
+
+  /// Downloads the raw bytes of a project file (used by the PDF viewer).
+  Future<Uint8List> downloadFileBytes(String fileId) async {
+    try {
+      final response = await _dio.get<List<int>>(
+        '/files/$fileId/download',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = response.data;
+      if (data == null) return Uint8List(0);
+      return Uint8List.fromList(data);
+    } on DioException catch (error) {
+      throw ApiException.fromDio(
+        error,
+        action: 'Download file',
+        fileName: fileId,
+      );
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(
+        message: 'The request could not be completed.',
+        action: 'Download file',
+        fileName: fileId,
+      );
+    }
   }
 
   Future<JsonMap> ocrExtractText({
@@ -499,6 +551,7 @@ class ApiClient {
         'checks',
         'pages',
         'annotations',
+        'messages',
       ]) {
         final value = map[key];
         if (value is List) return JsonData.maps(value);

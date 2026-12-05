@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -32,6 +33,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     (settings.DATA_DIR / "outputs").mkdir(parents=True, exist_ok=True)
     db_manager.init()
     db_manager.create_tables()
+    from app.websockets.manager import manager
+
+    manager.set_loop(asyncio.get_running_loop())
     logger.info(
         "application_started", database=settings.database_url, upload_dir=str(settings.upload_root)
     )
@@ -143,8 +147,10 @@ def create_app() -> FastAPI:
         return health()
 
     from app.api import router as api_router
+    from app.websockets import websocket_router
 
     app.include_router(api_router, prefix=get_settings().API_PREFIX)
+    app.include_router(websocket_router, prefix=get_settings().API_PREFIX)
 
     # A root dashboard alias is convenient for local clients; the canonical
     # versioned endpoint remains /api/v1/dashboard.

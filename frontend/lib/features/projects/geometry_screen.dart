@@ -142,7 +142,7 @@ class _GeometryScreenState extends ConsumerState<GeometryScreen> {
   }
 }
 
-class _GeometryContent extends StatelessWidget {
+class _GeometryContent extends StatefulWidget {
   const _GeometryContent({
     required this.projectId,
     required this.analysis,
@@ -164,24 +164,33 @@ class _GeometryContent extends StatelessWidget {
   final ValueChanged<String?> onBodySelected;
 
   @override
+  State<_GeometryContent> createState() => _GeometryContentState();
+}
+
+class _GeometryContentState extends State<_GeometryContent> {
+  bool _sectionPlane = false;
+  double _sectionDepth = 0;
+  String? _measureResult;
+
+  @override
   Widget build(BuildContext context) {
-    final records = features.map(FeatureRecord.fromJson).toList();
+    final records = widget.features.map(FeatureRecord.fromJson).toList();
     FeatureRecord? selected;
     for (final record in records) {
-      if (record.id == selectedFeatureId) {
+      if (record.id == widget.selectedFeatureId) {
         selected = record;
         break;
       }
     }
     final bodyOptions = <String>{
-      ...mesh.bodyIds,
+      ...widget.mesh.bodyIds,
       ...records.map((feature) => feature.bodyId).where((id) => id.isNotEmpty),
     }.toList()
       ..sort();
     final selectedFaces = selected?.faceIds.toSet() ?? <String>{};
     final selectedVertices = selected?.vertexIds.toSet() ?? <String>{};
     final effectiveBody =
-        selected?.bodyId.isNotEmpty == true ? selected!.bodyId : selectedBodyId;
+        selected?.bodyId.isNotEmpty == true ? selected!.bodyId : widget.selectedBodyId;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -192,12 +201,12 @@ class _GeometryContent extends StatelessWidget {
           children: [
             MetricCard(
               label: 'Vertices',
-              value: '${mesh.vertices.length}',
+              value: '${widget.mesh.vertices.length}',
               icon: Icons.blur_on_outlined,
             ),
             MetricCard(
               label: 'Triangles',
-              value: '${mesh.faces.length}',
+              value: '${widget.mesh.faces.length}',
               icon: Icons.change_history_outlined,
             ),
             MetricCard(
@@ -207,23 +216,39 @@ class _GeometryContent extends StatelessWidget {
             ),
             MetricCard(
               label: 'Units',
-              value: mesh.units,
+              value: widget.mesh.units,
               icon: Icons.straighten,
             ),
           ],
         ),
         const SizedBox(height: 16),
+        if (_measureResult != null) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.09),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Text(
+              'Measurement: $_measureResult',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         LayoutBuilder(
           builder: (context, constraints) {
             final viewer = SectionCard(
               title: 'Triangulated model',
-              subtitle: 'Drag to orbit, wheel to zoom, or switch to pan mode.',
+              subtitle:
+                  'Drag to orbit, wheel to zoom, or switch to pan mode. Use Measure to click two points on the model.',
               leading: const Icon(Icons.view_in_ar_outlined),
               trailing: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
                   value: effectiveBody ?? '',
                   hint: const Text('All bodies'),
-                  onChanged: (value) => onBodySelected(
+                  onChanged: (value) => widget.onBodySelected(
                       value == null || value.isEmpty ? null : value),
                   items: [
                     const DropdownMenuItem<String>(
@@ -243,10 +268,18 @@ class _GeometryContent extends StatelessWidget {
               child: SizedBox(
                 height: 520,
                 child: MeshViewer(
-                  mesh: mesh,
+                  mesh: widget.mesh,
                   selectedBodyId: effectiveBody,
                   selectedFaceIds: selectedFaces,
                   selectedVertexIds: selectedVertices,
+                  showSectionPlane: _sectionPlane,
+                  sectionPlaneDepth: _sectionDepth,
+                  onSectionPlaneChanged: (v) =>
+                      setState(() => _sectionPlane = v),
+                  onMeasureResult: (result) => setState(() {
+                    _measureResult = result;
+                    _sectionDepth = 0;
+                  }),
                 ),
               ),
             );
@@ -255,7 +288,7 @@ class _GeometryContent extends StatelessWidget {
               subtitle:
                   'Select a row to highlight supplied face, body, and vertex mappings.',
               leading: const Icon(Icons.link_outlined),
-              child: features.isEmpty
+              child: widget.features.isEmpty
                   ? const Text(
                       'No feature mappings are available. Geometry is still rendered from the returned mesh.',
                     )
@@ -296,8 +329,8 @@ class _GeometryContent extends StatelessWidget {
                                       feature.vertexIds.isNotEmpty;
                                   return DataRow(
                                     onSelectChanged: (_) =>
-                                        onFeatureSelected(feature.id),
-                                    selected: feature.id == selectedFeatureId,
+                                        widget.onFeatureSelected(feature.id),
+                                    selected: feature.id == widget.selectedFeatureId,
                                     cells: [
                                       DataCell(Text(feature.id)),
                                       DataCell(Text(feature.type)),
@@ -340,7 +373,7 @@ class _GeometryContent extends StatelessWidget {
           title: 'Analysis payload',
           subtitle: 'Additional geometry values returned by the backend.',
           leading: const Icon(Icons.data_object),
-          child: _AnalysisSummary(analysis: analysis, mesh: mesh),
+          child: _AnalysisSummary(analysis: widget.analysis, mesh: widget.mesh),
         ),
       ],
     );

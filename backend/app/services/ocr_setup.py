@@ -10,8 +10,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -65,63 +63,19 @@ def try_auto_install() -> dict[str, Any]:
             ],
         }
 
-    # Try to download and install
-    temp_dir = Path(tempfile.mkdtemp())
-    installer_path = temp_dir / "tesseract-setup.exe"
-
-    try:
-        import urllib.request
-
-        print(f"Downloading Tesseract OCR from {TESSERACT_URL}...")
-        urllib.request.urlretrieve(TESSERACT_URL, installer_path)
-
-        print("Running Tesseract installer...")
-        result = subprocess.run(
-            [str(installer_path), "/SILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS"],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-
-        if result.returncode == 0 and is_tesseract_available():
-            return {
-                "installed": True,
-                "method": "auto_installed",
-                "path": get_tesseract_path(),
-                "message": "Tesseract OCR installed automatically.",
-            }
-
-        return {
-            "installed": False,
-            "method": "auto_install_failed",
-            "message": f"Auto-installation failed (exit code {result.returncode}).",
-            "stderr": result.stderr,
-            "instructions": [
-                "Install Tesseract OCR manually from: https://github.com/UB-Mannheim/tesseract/wiki",
-                "Add Tesseract to your Windows PATH environment variable.",
-                "Restart JobEval backend after installation.",
-            ],
-        }
-
-    except Exception as exc:  # pylint: disable=broad-except
-        return {
-            "installed": False,
-            "method": "auto_install_error",
-            "message": f"Auto-installation error: {exc}",
-            "instructions": [
-                "Install Tesseract OCR manually from: https://github.com/UB-Mannheim/tesseract/wiki",
-                "Add Tesseract to your Windows PATH environment variable.",
-                "Restart JobEval backend after installation.",
-            ],
-        }
-    finally:
-        # Clean up temp files
-        try:
-            if installer_path.exists():
-                installer_path.unlink()
-            temp_dir.rmdir()
-        except Exception:
-            pass
+    # Auto-install is disabled to avoid launching a GUI installer dialog on
+    # headless or incompatible systems.  Return manual-install instructions
+    # instead so the user can install Tesseract themselves.
+    return {
+        "installed": False,
+        "method": "auto_install_disabled",
+        "message": "Tesseract OCR auto-installation is disabled; install manually.",
+        "instructions": [
+            "Install Tesseract OCR manually from: https://github.com/UB-Mannheim/tesseract/wiki",
+            "Add Tesseract to your Windows PATH environment variable.",
+            "Restart JobEval backend after installation.",
+        ],
+    }
 
 
 def get_ocr_status() -> dict[str, Any]:

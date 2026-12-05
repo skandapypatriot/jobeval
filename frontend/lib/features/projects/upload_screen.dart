@@ -54,7 +54,7 @@ class _ProjectUploadScreenState extends ConsumerState<ProjectUploadScreen> {
               final picker = SectionCard(
                 title: 'Select source files',
                 subtitle:
-                    'STEP, IGES, STL, BREP, PDF, DXF, DWG, SVG and images.',
+                    'STEP, IGES, STL, BREP, PDF, DXF, DWG, SVG, images and ZIP archives.',
                 leading: const Icon(Icons.cloud_upload_outlined),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,6 +258,7 @@ class _ProjectUploadScreenState extends ConsumerState<ProjectUploadScreen> {
           'png',
           'jpg',
           'jpeg',
+          'zip',
         ],
       );
       if (!mounted || result == null) return;
@@ -355,10 +356,10 @@ class _ProjectUploadScreenState extends ConsumerState<ProjectUploadScreen> {
       ref.invalidate(analysisProvider(widget.projectId));
       if (mounted) {
         setState(() {
-          _analysisStatus = 'Analysis job finished. Opening geometry results…';
+          _analysisStatus = 'Analysis job finished. Opening the project overview…';
           _analysisProgress = 1;
         });
-        context.go('/projects/${widget.projectId}/geometry');
+        context.go('/projects/${widget.projectId}/overview');
       }
     } catch (error) {
       if (mounted) {

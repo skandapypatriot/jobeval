@@ -1,21 +1,23 @@
 """PDF and DXF drawing extraction.
 
 Text and vector information is extracted deterministically from the source
-file.  OCR is optional; when an OCR engine is not installed the result
-explicitly says so instead of pretending that an image was recognised.
-For scanned/raster PDFs with no embedded text, OCR can be auto-installed
-or the user can be guided to install it manually.
+file.  For scanned/raster PDFs, Nemotron-3.5-Super-VL vision-language model
+on NVIDIA NIM extracts dimensions, features, material specs, and GD&T
+directly from rendered page images.  Tesseract OCR is no longer used.
 """
 
 from __future__ import annotations
 
-import fitz  # type: ignore
+import asyncio
+import base64
+import logging
 import re
-import shutil
 from pathlib import Path
 from typing import Any
 
-from app.services.ocr_setup import get_ocr_status, is_tesseract_available, try_auto_install
+import fitz  # type: ignore
+
+from app.services.nemotron_vlm_service import NemotronVLMService
 
 _DIMENSION_PATTERNS = (
     ("diameter", re.compile(r"(?:Ø|DIAM(?:ETER)?)\s*([0-9]+(?:\.[0-9]+)?)", re.I)),
@@ -34,9 +36,16 @@ _DIMENSION_PATTERNS = (
 # Minimum text length to consider a PDF as having embedded text (not scanned)
 _MIN_TEXT_LENGTH = 50
 
+logger = logging.getLogger(__name__)
+
 
 class DrawingService:
-    """Extract dimensions, notes, title data, and evidence from drawings."""
+    """Extract dimensions, notes, title data, and evidence from drawings.
+
+    PDF pages with embedded text are parsed directly.  Raster/scanned pages
+    are sent to Nemotron-3.5-Super-VL on NVIDIA NIM for vision-language
+    extraction of dimensions, features, material specs, and GD&T.
+    """
 
     def __init__(self, ocr_languages: list[str] | None = None, auto_install_ocr: bool = True) -> None:
         from app.core.config import get_settings
@@ -47,82 +56,62 @@ class DrawingService:
             if hasattr(settings, "OCR_LANGUAGES")
             else ["en"]
         )
-        self.auto_install_ocr = auto_install_ocr
+        # Tesseract OCR is no longer used.  Nemotron-3.5-Super-VL on NVIDIA NIM
+        # handles all PDF page analysis (embedded text + raster pages).
         self.ocr_available = False
-        self.ocr_reason = "OCR is disabled by configuration"
-
-        # Try to auto-install OCR if not available
-        if auto_install_ocr and not is_tesseract_available():
-            install_result = try_auto_install()
-            if install_result["installed"]:
-                self.ocr_available = True
-                self.ocr_reason = install_result.get("message", "Tesseract OCR installed automatically")
-            else:
-                self.ocr_reason = install_result.get("message", "Tesseract OCR is not installed")
-        else:
-            # Check existing availability
-            if is_tesseract_available():
-                self.ocr_available = True
-                self.ocr_reason = "Tesseract OCR is available"
-            else:
-                self.ocr_reason = "Tesseract executable is not installed"
-
-        # Try to import pytesseract
-        self.pytesseract_available = False
-        try:
-            import pytesseract  # type: ignore
-
-            self.pytesseract_available = True
-        except Exception:
-            self.pytesseract_available = False
+        self.ocr_reason = "Tesseract OCR disabled; Nemotron-3.5-Super-VL handles PDF analysis"
+        self.vlm_service = NemotronVLMService()
 
     # ------------------------------------------------------------------
     # OCR helpers
     # ------------------------------------------------------------------
 
-    def _run_ocr(self, image_path: Path, language: str = "eng") -> str:
-        """Run OCR on an image file and return extracted text."""
-        if not self.ocr_available or not self.pytesseract_available:
-            return ""
+    async def _analyze_page_with_vlm(
+        self,
+        page,
+        page_number: int,
+    ) -> dict[str, Any]:
+        """Send a rendered PDF page image to Nemotron-3.5-Super-VL for
+        vision-language extraction of dimensions, features, material specs,
+        and GD&T."""
+        mat = fitz.Matrix(200 / 72, 200 / 72)
+        pix = page.get_pixmap(matrix=mat)
+        png_bytes = pix.tobytes("png")
+        b64_png = base64.b64encode(png_bytes).decode("ascii")
+
+        vlm = NemotronVLMService()
+        if not vlm.is_available():
+            return {
+                "error": "Nemotron VLM not available (no NVIDIA NIM API key)",
+                "page_number": page_number,
+                "extraction_method": "nemotron_35_super_vl",
+                "available": False,
+            }
 
         try:
-            import pytesseract  # type: ignore
+            result = await vlm._analyze_single_page(page_number, b64_png)
+        except Exception as exc:
+            logger.exception(
+                "Nemotron VLM failed for page %d", page_number
+            )
+            return {
+                "error": str(exc),
+                "page_number": page_number,
+                "extraction_method": "nemotron_35_super_vl",
+                "available": True,
+            }
 
-            tesseract_path = None
-            from app.services.ocr_setup import get_tesseract_path
-
-            tesseract_path = get_tesseract_path()
-            if tesseract_path:
-                pytesseract.pytesseract.tesseract_cmd = tesseract_path
-
-            text = pytesseract.image_to_string(str(image_path), lang=language)
-            return text.strip()
-        except Exception:  # pragma: no cover - defensive
-            return ""
-
-    def _render_page_to_image(self, page, dpi: int = 300) -> Path:
-        """Render a PDF page to a PNG image for OCR processing."""
-        import tempfile
-
-        temp_dir = Path(tempfile.mkdtemp())
-        image_path = temp_dir / f"page_{page.number}.png"
-
-        # Render page at specified DPI
-        mat = fitz.Matrix(dpi / 72, dpi / 72)
-        pix = page.get_pixmap(matrix=mat)
-        pix.save(str(image_path))
-
-        return image_path
+        return result
 
     # ------------------------------------------------------------------
     # Drawing processing
     # ------------------------------------------------------------------
 
-    def process_drawing(self, file_path: Path, project_id: str | None = None) -> dict[str, Any]:
+    async def process_drawing(self, file_path: Path, project_id: str | None = None) -> dict[str, Any]:
         path = Path(file_path)
         suffix = path.suffix.lower()
         if suffix == ".pdf":
-            result = self._process_pdf(path)
+            result = await self._process_pdf(path)
         elif suffix == ".dxf":
             result = self._process_dxf(path)
         else:
@@ -134,10 +123,15 @@ class DrawingService:
         }
         result["project_id"] = project_id
         result["ocr"] = {
-            "available": self.ocr_available,
-            "reason": self.ocr_reason,
+            "available": False,
+            "reason": "Tesseract OCR disabled; Nemotron-3.5-Super-VL handles PDF analysis",
             "used": False,
-            "auto_install_attempted": self.auto_install_ocr,
+            "auto_install_attempted": False,
+        }
+        result["vlm"] = {
+            "available": NemotronVLMService().is_available(),
+            "model": NemotronVLMService().model if NemotronVLMService().is_available() else None,
+            "used": result.get("vlm_used", False),
         }
         return result
 
@@ -157,7 +151,7 @@ class DrawingService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _parse_dimensions(text: str, page: int, bbox: list[float], source: str) -> list[dict[str, Any]]:
+    def _parse_dimensions(text: str, page: int, bbox: list[float], source: str, unit: str = "mm") -> list[dict[str, Any]]:
         dimensions: list[dict[str, Any]] = []
         for dimension_type, pattern in _DIMENSION_PATTERNS:
             match = pattern.search(text)
@@ -175,7 +169,7 @@ class DrawingService:
                     "id": f"D-{page}-{len(dimensions):03d}",
                     "type": dimension_type,
                     "value": value,
-                    "unit": "mm",
+                    "unit": unit,
                     "tolerance": tolerance,
                     "text": text,
                     "page": page,
@@ -187,6 +181,25 @@ class DrawingService:
             )
             break
         return dimensions
+
+    @staticmethod
+    def _detect_unit_from_texts(texts: list[dict[str, Any]]) -> str:
+        """Detect the drawing's length unit from extracted text.
+
+        Only converts to inches when the drawing explicitly specifies inches
+        (``INCH``, ``IN``, ``"``, ``IMPERIAL``, ``DIMENSIONS ARE IN INCHES``,
+        etc.).  Otherwise defaults to millimetres so no unit conversion is
+        applied without the drawing's consent.
+        """
+        blob = " ".join(t.get("text", "") for t in texts).upper()
+        inch_indicators = (
+            "INCH", 'IN "', '" IN', "IMPERIAL", "DIMENSIONS ARE IN INCHES",
+            "ALL DIMENSIONS IN INCHES", "UNITS: INCH", "UNITS=INCH",
+        )
+        if any(ind in blob for ind in inch_indicators):
+            return "inch"
+        # Explicit millimetre declarations keep the default (no conversion needed).
+        return "mm"
 
     @staticmethod
     def _categorise_note(text: str) -> str:
@@ -256,11 +269,16 @@ class DrawingService:
     # PDF processing
     # ------------------------------------------------------------------
 
-    def _process_pdf(self, path: Path) -> dict[str, Any]:
+    async def _process_pdf(self, path: Path) -> dict[str, Any]:
+        path = Path(path).resolve()
+        if not path.exists():
+            raise FileNotFoundError(f"PDF file not found at {path}")
         try:
             document = fitz.open(str(path))
         except Exception as exc:
-            raise RuntimeError("PDF parsing requires PyMuPDF (fitz)") from exc
+            raise RuntimeError(
+                f"PDF parsing requires PyMuPDF (fitz). Failed to open {path}: {exc}"
+            ) from exc
 
         pages: list[dict[str, Any]] = []
         try:
@@ -271,6 +289,16 @@ class DrawingService:
                 dimensions: list[dict[str, Any]] = []
                 notes: list[dict[str, Any]] = []
                 gdt: list[dict[str, Any]] = []
+
+                # Detect the page's length unit from embedded text before
+                # parsing dimensions, so we never force mm on an inch drawing.
+                page_unit = self._detect_unit_from_texts(
+                    [
+                        {"text": " ".join(span.get("text", "") for line in block.get("lines", []) for span in line.get("spans", []))}
+                        for block in raw_text.get("blocks", [])
+                        if block.get("type") == 0
+                    ]
+                )
 
                 # Extract embedded text
                 for block in raw_text.get("blocks", []):
@@ -286,7 +314,9 @@ class DrawingService:
                         continue
                     item = {"text": text, "bbox": bbox, "page": page_number, "source": "pdf_text"}
                     texts.append(item)
-                    dimensions.extend(self._parse_dimensions(text, page_number, bbox, "pdf_text"))
+                    dimensions.extend(
+                        self._parse_dimensions(text, page_number, bbox, "pdf_text", unit=page_unit)
+                    )
                     gdt.extend(self._extract_gdt(text, page_number, bbox))
                     notes.append(
                         {
@@ -305,47 +335,89 @@ class DrawingService:
                 has_embedded_text = len(texts) > 0
                 total_text_length = sum(len(t["text"]) for t in texts)
 
-                # If no embedded text, try OCR if available
-                ocr_used = False
+                # If no embedded text or too little text, send the page image
+                # to Nemotron-3.5-Super-VL for vision-language extraction.
+                vlm_used = False
+                vlm_result: dict[str, Any] = {}
                 if not has_embedded_text or total_text_length < _MIN_TEXT_LENGTH:
-                    if self.ocr_available and self.pytesseract_available:
-                        try:
-                            image_path = self._render_page_to_image(page)
-                            ocr_text = self._run_ocr(image_path)
-                            if ocr_text:
-                                # Parse OCR text as if it were embedded text
-                                lines = [line.strip() for line in ocr_text.split("\n") if line.strip()]
-                                for line in lines:
-                                    if not line:
-                                        continue
-                                    bbox = [0, 0, 0, 0]  # No precise bbox from OCR without image_to_data
-                                    item = {"text": line, "bbox": bbox, "page": page_number, "source": "ocr_text"}
-                                    texts.append(item)
-                                    dimensions.extend(self._parse_dimensions(line, page_number, bbox, "ocr_text"))
-                                    gdt.extend(self._extract_gdt(line, page_number, bbox))
-                                    notes.append(
-                                        {
-                                            "id": f"N-OCR-{page_number}-{len(notes):03d}",
-                                            "text": line,
-                                            "category": self._categorise_note(line),
-                                            "page": page_number,
-                                            "bbox": bbox,
-                                            "source": "ocr_text",
-                                            "confidence": 0.80,  # OCR confidence is lower
-                                            "evidence": {"page": page_number, "bbox": bbox, "text": line, "source": "ocr"},
-                                        }
-                                    )
-                                ocr_used = True
+                    try:
+                        vlm_result = await self._analyze_page_with_vlm(page, page_number)
+                        vlm_used = True
+                    except Exception as exc:  # pragma: no cover - defensive
+                        logger.warning(
+                            "Nemotron VLM failed for page %d: %s", page_number, exc
+                        )
+                        vlm_result = {
+                            "error": str(exc),
+                            "page_number": page_number,
+                            "extraction_method": "nemotron_35_super_vl",
+                            "available": False,
+                        }
 
-                                # Clean up temp image
-                                try:
-                                    image_path.unlink()
-                                    image_path.parent.rmdir()
-                                except Exception:
-                                    pass
-                        except Exception as exc:  # pragma: no cover - defensive
-                            # OCR failed, continue with whatever we have
-                            pass
+                # Merge VLM-extracted dimensions, notes, GD&T into the page.
+                if vlm_used and not vlm_result.get("error"):
+                    for dim in vlm_result.get("dimensions", []):
+                        dim = NemotronVLMService._convert_to_metric(dim)
+                        dimensions.append(
+                            {
+                                "id": dim.get("id", f"D-VLM-{page_number}-{len(dimensions):03d}"),
+                                "type": dim.get("type", "linear"),
+                                "value": dim.get("value"),
+                                "unit": dim.get("unit", "mm"),
+                                "text": dim.get("text", ""),
+                                "tolerance": dim.get("tolerance"),
+                                "page": page_number,
+                                "bbox": [0.0, 0.0, 0.0, 0.0],
+                                "source": "vlm_nemotron",
+                                "confidence": 0.85,
+                                "evidence": {
+                                    "page": page_number,
+                                    "bbox": [0.0, 0.0, 0.0, 0.0],
+                                    "text": dim.get("text", ""),
+                                    "source": "nemotron_vlm",
+                                },
+                                "feature": dim.get("feature"),
+                            }
+                        )
+                    for note in vlm_result.get("notes", []):
+                        notes.append(
+                            {
+                                "id": note.get("id", f"N-VLM-{page_number}-{len(notes):03d}"),
+                                "text": note.get("text", ""),
+                                "category": note.get("category", "general"),
+                                "page": page_number,
+                                "bbox": [0.0, 0.0, 0.0, 0.0],
+                                "source": "vlm_nemotron",
+                                "confidence": 0.85,
+                                "evidence": {
+                                    "page": page_number,
+                                    "bbox": [0.0, 0.0, 0.0, 0.0],
+                                    "text": note.get("text", ""),
+                                    "source": "nemotron_vlm",
+                                },
+                            }
+                        )
+                    for g in vlm_result.get("gdt", []):
+                        g = NemotronVLMService._convert_to_metric(g)
+                        gdt.append(
+                            {
+                                "id": g.get("id", f"G-VLM-{page_number}-{len(gdt):03d}"),
+                                "type": g.get("type", "position"),
+                                "value": g.get("value"),
+                                "datums": g.get("datums", []),
+                                "text": g.get("text", ""),
+                                "page": page_number,
+                                "bbox": [0.0, 0.0, 0.0, 0.0],
+                                "source": "vlm_nemotron",
+                                "confidence": 0.85,
+                                "evidence": {
+                                    "page": page_number,
+                                    "bbox": [0.0, 0.0, 0.0, 0.0],
+                                    "text": g.get("text", ""),
+                                    "source": "nemotron_vlm",
+                                },
+                            }
+                        )
 
                 vectors = []
                 for drawing in page.get_drawings():
@@ -359,6 +431,7 @@ class DrawingService:
                         }
                     )
 
+                # Collect VLM title block and material spec at the document level.
                 pages.append(
                     {
                         "page": page_number,
@@ -374,13 +447,65 @@ class DrawingService:
                         "title_block": self._title_block(texts),
                         "source": {"format": "pdf", "page": page_number},
                         "has_embedded_text": has_embedded_text,
-                        "ocr_used": ocr_used,
+                        "vlm_used": vlm_used,
+                        "vlm_result": vlm_result,
+                        "vlm_error": vlm_result.get("error") if vlm_used else None,
                     }
                 )
         finally:
             document.close()
 
-        return self._aggregate(pages, "pdf")
+        # Aggregate VLM title_block and material_specification from all pages.
+        aggregate = self._aggregate(pages, "pdf")
+        vlm_title_blocks = []
+        vlm_material_specs = []
+        for page_data in pages:
+            vr = page_data.get("vlm_result") or {}
+            tb = vr.get("title_block") or {}
+            if isinstance(tb, dict) and tb:
+                vlm_title_blocks.append(tb)
+            ms = vr.get("material_specification") or {}
+            if isinstance(ms, dict) and ms:
+                vlm_material_specs.append(ms)
+
+        if vlm_title_blocks:
+            merged_tb: dict[str, Any] = {}
+            for tb in vlm_title_blocks:
+                for k, v in tb.items():
+                    if v and k not in merged_tb:
+                        merged_tb[k] = v
+            if merged_tb:
+                aggregate["title_block"] = merged_tb
+
+        if vlm_material_specs:
+            merged_ms: dict[str, Any] = {}
+            for ms in vlm_material_specs:
+                for k, v in ms.items():
+                    if v and k not in merged_ms:
+                        merged_ms[k] = v
+            if merged_ms:
+                aggregate["material_specification"] = merged_ms
+
+        # Aggregate general_tolerance from all pages (first non-null wins - applies to entire part)
+        vlm_general_tolerances = []
+        for page_data in pages:
+            vr = page_data.get("vlm_result") or {}
+            gt = vr.get("general_tolerance") or {}
+            if isinstance(gt, dict) and gt:
+                vlm_general_tolerances.append(gt)
+
+        if vlm_general_tolerances:
+            merged_gt: dict[str, Any] = {}
+            for gt in vlm_general_tolerances:
+                for k, v in gt.items():
+                    if v and k not in merged_gt:
+                        merged_gt[k] = v
+            if merged_gt:
+                aggregate["general_tolerance"] = merged_gt
+
+        aggregate["vlm_available"] = NemotronVLMService().is_available()
+        aggregate["vlm_used"] = any(p.get("vlm_used") for p in pages)
+        return aggregate
 
     # ------------------------------------------------------------------
     # DXF processing
@@ -392,6 +517,11 @@ class DrawingService:
         except Exception as exc:
             raise RuntimeError("DXF parsing requires ezdxf") from exc
         document = ezdxf.readfile(str(path))
+        # Detect the DXF drawing unit up front so dimensions are recorded in
+        # their native unit and only converted to mm when the drawing specifies
+        # inches (never forced without the drawing's consent).
+        unit_code = document.header.get("$INSUNITS", 0)
+        dxf_unit = {1: "inch", 2: "feet", 4: "mm", 5: "cm", 6: "m"}.get(unit_code, "mm")
         page_texts: list[dict[str, Any]] = []
         dimensions: list[dict[str, Any]] = []
         vectors: list[dict[str, Any]] = []
@@ -414,7 +544,9 @@ class DrawingService:
                     "source": "dxf_text",
                 }
                 page_texts.append(item)
-                dimensions.extend(self._parse_dimensions(item["text"], 1, item["bbox"], "dxf_text"))
+                dimensions.extend(
+                    self._parse_dimensions(item["text"], 1, item["bbox"], "dxf_text", unit=dxf_unit)
+                )
                 notes.append(
                     {
                         "id": f"N-1-{len(notes):03d}",
@@ -437,7 +569,7 @@ class DrawingService:
                     "id": f"D-DXF-{len(dimensions):03d}",
                     "type": "linear",
                     "value": measurement,
-                    "unit": "mm",
+                    "unit": dxf_unit,
                     "text": text,
                     "page": 1,
                     "bbox": bbox,
@@ -445,6 +577,11 @@ class DrawingService:
                     "confidence": 0.9,
                     "evidence": {"page": 1, "bbox": bbox, "entity": dxftype},
                 }
+                # DXF $INSUNITS=inch is explicit drawing consent to convert to mm.
+                if dxf_unit == "inch" and isinstance(measurement, (int, float)):
+                    item["value"] = round(measurement * 25.4, 3)
+                    item["unit"] = "mm"
+                    item["_converted_from_inch"] = True
                 dimensions.append(item)
             elif dxftype in {"LINE", "CIRCLE", "ARC", "LWPOLYLINE", "POLYLINE", "SPLINE"}:
                 vectors.append(
@@ -455,13 +592,11 @@ class DrawingService:
                         "source": "dxf_vector",
                     }
                 )
-        unit_code = document.header.get("$INSUNITS", 0)
-        unit = {1: "inch", 2: "feet", 4: "mm", 5: "cm", 6: "m"}.get(unit_code, "mm")
         page = {
             "page": 1,
             "width": 0.0,
             "height": 0.0,
-            "unit": unit,
+            "unit": dxf_unit,
             "texts": page_texts,
             "raw_text": page_texts,
             "dimensions": dimensions,

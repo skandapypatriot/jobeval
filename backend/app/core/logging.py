@@ -1,4 +1,4 @@
-"""Small structured logging setup with an ASGI request logger."""
+"""Verbose structured logging setup with ASGI request logger and WebSocket logging."""
 
 from __future__ import annotations
 
@@ -26,11 +26,18 @@ def configure_logging() -> None:
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
+        structlog.processors.CallsiteParameterAdder(
+            parameters=[
+                structlog.processors.CallsiteParameter.FILENAME,
+                structlog.processors.CallsiteParameter.LINENO,
+                structlog.processors.CallsiteParameter.FUNC_NAME,
+            ]
+        ),
     ]
     processors.append(
         structlog.processors.JSONRenderer()
         if settings.LOG_FORMAT == "json"
-        else structlog.dev.ConsoleRenderer(colors=False)
+        else structlog.dev.ConsoleRenderer(colors=True)
     )
     structlog.configure(
         processors=processors,
@@ -38,10 +45,19 @@ def configure_logging() -> None:
         logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=False,
     )
+    # Configure stdlib logging to propagate to structlog
+    logging.getLogger().handlers = [logging.StreamHandler(sys.stdout)]
+    for logger_name in ["uvicorn", "uvicorn.access", "uvicorn.error", "httpx", "sqlalchemy"]:
+        logging.getLogger(logger_name).setLevel(logging.INFO)
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     return structlog.get_logger(name)
+
+
+def get_ws_logger() -> structlog.stdlib.BoundLogger:
+    """Get logger specifically for WebSocket events."""
+    return structlog.get_logger("websocket")
 
 
 class LoggingMiddleware:

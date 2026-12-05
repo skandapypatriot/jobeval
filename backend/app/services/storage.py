@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import shutil
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -155,6 +156,60 @@ class LocalStorage:
             size_bytes=size,
             sha256=digest.hexdigest(),
         )
+
+    def extract_zip(self, project_id: str, zip_path: Path) -> list[StoredFile]:
+        """Extract a ZIP archive into a per-project subdirectory and return
+        one :class:`StoredFile` per extracted member that matches an allowed
+        extension.  Path traversal inside the archive is rejected."""
+        import uuid
+
+        project_root = (self.root / project_id).resolve()
+        extract_dir = project_root / f"zip_{uuid.uuid4().hex[:8]}"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+
+        stored: list[StoredFile] = []
+        try:
+            with zipfile.ZipFile(zip_path, "r") as archive:
+                for member in archive.infolist():
+                    if member.is_dir():
+                        continue
+                    member_name = Path(member.filename).name
+                    if not member_name or member_name in {".", ".."}:
+                        continue
+                    # Reject any path components (flatten to basename only).
+                    if "/" in member.filename or "\\" in member.filename:
+                        continue
+                    safe_name = self.sanitize_filename(member_name)
+                    extension = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+                    extension = f".{extension}" if extension else ""
+                    allowed = {x.lower() for x in __import__("app.core.config", fromlist=["get_settings"]).get_settings().ALLOWED_EXTENSIONS}
+                    if extension not in allowed:
+                        continue
+                    target = (extract_dir / f"{uuid.uuid4().hex}{extension}").resolve()
+                    if not self._is_under(target, self.root):
+                        continue
+                    with archive.open(member) as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    data = target.read_bytes()
+                    mime, _kind = self._sniff(data[:4096], extension)
+                    stored.append(
+                        StoredFile(
+                            path=target,
+                            relative_path=target.relative_to(self.root).as_posix(),
+                            original_filename=member_name,
+                            extension=extension,
+                            mime_type=mime,
+                            size_bytes=len(data),
+                            sha256=hashlib.sha256(data).hexdigest(),
+                        )
+                    )
+        finally:
+            # Keep extracted files; remove the empty zip staging dir only if empty.
+            try:
+                extract_dir.rmdir()
+            except OSError:
+                pass
+        return stored
 
     def delete(self, relative_path: str) -> None:
         path = self.resolve(relative_path)

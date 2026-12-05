@@ -124,7 +124,7 @@ class _DrawingPageCard extends StatelessWidget {
     return SectionCard(
       title: 'Page ${page.number}',
       subtitle:
-          '${page.annotations.length} extracted annotation${page.annotations.length == 1 ? '' : 's'} · ${page.rawText.length} raw text item${page.rawText.length == 1 ? '' : 's'}',
+          '${page.annotations.length} extracted annotation${page.annotations.length == 1 ? '' : 's'} · ${page.rawText.length} raw text item${page.rawText.length == 1 ? '' : 's'}${page.vlmError != null ? ' · VLM error: ${page.vlmError}' : ''}',
       leading: const Icon(Icons.find_in_page_outlined),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,6 +299,7 @@ class _DrawingPage {
     required this.unit,
     required this.annotations,
     required this.rawText,
+    this.vlmError,
   });
 
   factory _DrawingPage.fromJson(JsonMap json, {required int fallbackNumber}) {
@@ -354,6 +355,7 @@ class _DrawingPage {
       unit: JsonData.text(json['unit'] ?? json['units']),
       annotations: annotations,
       rawText: rawText,
+      vlmError: JsonData.text(json['vlm_error'], fallback: ''),
     );
   }
 
@@ -363,6 +365,7 @@ class _DrawingPage {
   final String unit;
   final List<_DrawingAnnotation> annotations;
   final List<String> rawText;
+  final String? vlmError;
 }
 
 class _DrawingAnnotation {

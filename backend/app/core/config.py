@@ -76,7 +76,7 @@ class Settings(BaseSettings):
             "MAX_FILE_SIZE_MB", "MAX_UPLOAD_SIZE_MB", "JOBEVAL_MAX_UPLOAD_SIZE_MB"
         ),
     )
-    ALLOWED_EXTENSIONS: list[str] = Field(default_factory=lambda: [".step", ".stp", ".pdf", ".dxf"])
+    ALLOWED_EXTENSIONS: list[str] = Field(default_factory=lambda: [".step", ".stp", ".pdf", ".dxf", ".zip"])
 
     # Geometry and analysis defaults.
     MESH_DEFLECTION: float = 0.25
@@ -93,6 +93,113 @@ class Settings(BaseSettings):
     TOOL_CHANGE_TIME_S: float = 15.0
     SETUP_TIME_MIN: float = 30.0
     INSPECTION_TIME_PER_FEATURE_MIN: float = 2.0
+
+    # Pricing / costing defaults (sample/demo assumptions, not live market
+    # rates).  These mirror ``DEFAULT_GLOBAL_PRICING`` in
+    # ``app/services/pricing_service.py`` so the Config API can read and write
+    # them consistently.
+    DEFAULT_CURRENCY: str = Field(
+        default="INR",
+        validation_alias=AliasChoices("DEFAULT_CURRENCY", "JOBEVAL_DEFAULT_CURRENCY"),
+    )
+    DEFAULT_MATERIAL_NAME: str = Field(
+        default="Aluminum 6061",
+        validation_alias=AliasChoices(
+            "DEFAULT_MATERIAL_NAME", "JOBEVAL_DEFAULT_MATERIAL_NAME"
+        ),
+    )
+    DEFAULT_MATERIAL_DENSITY_KG_M3: float = Field(
+        default=2700.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_MATERIAL_DENSITY_KG_M3",
+            "JOBEVAL_DEFAULT_MATERIAL_DENSITY_KG_M3",
+        ),
+    )
+    DEFAULT_MATERIAL_PRICE_PER_KG: float = Field(
+        default=420.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_MATERIAL_PRICE_PER_KG",
+            "JOBEVAL_DEFAULT_MATERIAL_PRICE_PER_KG",
+        ),
+    )
+    DEFAULT_MACHINE_RATE: float = Field(
+        default=600.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_MACHINE_RATE",
+            "DEFAULT_MACHINE_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_MACHINE_RATE",
+        ),
+    )
+    DEFAULT_LABOR_RATE: float = Field(
+        default=400.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_LABOR_RATE",
+            "DEFAULT_LABOUR_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_LABOR_RATE",
+        ),
+    )
+    DEFAULT_SETUP_RATE: float = Field(
+        default=500.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_SETUP_RATE", "DEFAULT_SETUP_RATE_PER_HOUR", "JOBEVAL_DEFAULT_SETUP_RATE"
+        ),
+    )
+    DEFAULT_TOOL_CHANGE_RATE: float = Field(
+        default=150.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_TOOL_CHANGE_RATE",
+            "DEFAULT_TOOL_CHANGE_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_TOOL_CHANGE_RATE",
+        ),
+    )
+    DEFAULT_PROGRAMMING_RATE: float = Field(
+        default=300.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_PROGRAMMING_RATE",
+            "DEFAULT_PROGRAMMING_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_PROGRAMMING_RATE",
+        ),
+    )
+    DEFAULT_INSPECTION_RATE: float = Field(
+        default=200.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_INSPECTION_RATE",
+            "DEFAULT_INSPECTION_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_INSPECTION_RATE",
+        ),
+    )
+    DEFAULT_FINISHING_RATE: float = Field(
+        default=250.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_FINISHING_RATE",
+            "DEFAULT_FINISHING_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_FINISHING_RATE",
+        ),
+    )
+    DEFAULT_DEBURR_RATE: float = Field(
+        default=100.0,
+        validation_alias=AliasChoices(
+            "DEFAULT_DEBURR_RATE",
+            "DEFAULT_DEBURR_RATE_PER_HOUR",
+            "JOBEVAL_DEFAULT_DEBURR_RATE",
+        ),
+    )
+    TAX_PERCENT: float = Field(
+        default=0.0,
+        validation_alias=AliasChoices("TAX_PERCENT", "JOBEVAL_TAX_PERCENT"),
+    )
+    OVERHEAD_PERCENT: float = Field(
+        default=10.0,
+        validation_alias=AliasChoices("OVERHEAD_PERCENT", "JOBEVAL_OVERHEAD_PERCENT"),
+    )
+    MARGIN_PERCENT: float = Field(
+        default=15.0,
+        validation_alias=AliasChoices("MARGIN_PERCENT", "JOBEVAL_MARGIN_PERCENT"),
+    )
+    CONTINGENCY_PERCENT: float = Field(
+        default=5.0,
+        validation_alias=AliasChoices("CONTINGENCY_PERCENT", "JOBEVAL_CONTINGENCY_PERCENT"),
+    )
 
     # OpenRouter is optional.  It is never contacted without a key.
     OPENROUTER_API_KEY: str | None = Field(

@@ -455,7 +455,10 @@ Respond with JSON containing:
                 response.raise_for_status()
                 data = response.json()
 
-                content = data["choices"][0]["message"]["content"]
+                message = data["choices"][0]["message"]
+                # Nemotron-3.5-Super-VL is a reasoning model: content may be
+                # null and the actual text is in reasoning_content.
+                content = message.get("content") or message.get("reasoning_content") or ""
                 try:
                     parsed = json.loads(content)
                 except (TypeError, json.JSONDecodeError):

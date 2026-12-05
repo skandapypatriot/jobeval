@@ -169,30 +169,31 @@ class _PricingScreenState extends ConsumerState<PricingScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _DimensionRow(
-                  title: 'Finished dimensions (mm)',
-                  x: effectiveFinishedX,
-                  y: effectiveFinishedY,
-                  z: effectiveFinishedZ,
-                  label: 'From CAD model',
-                ),
-                const SizedBox(height: 12),
-                _DimensionRow(
-                  title: 'Stock envelope (finished + allowance)',
-                  x: effectiveStockX,
-                  y: effectiveStockY,
-                  z: effectiveStockZ,
-                  label: 'Required stock',
-                ),
-                const SizedBox(height: 12),
-                _DimensionRow(
-                  title: 'Machining allowance per side (mm)',
-                  x: allowanceX,
-                  y: allowanceY,
-                  z: allowanceZ,
-                  label: 'Per side',
-                ),
-                if (!hasDimensions && currentEstimate == null) ...[
+                if (hasDimensions) ...[
+                  _DimensionRow(
+                    title: 'Finished dimensions (mm)',
+                    x: effectiveFinishedX,
+                    y: effectiveFinishedY,
+                    z: effectiveFinishedZ,
+                    label: 'From CAD model',
+                  ),
+                  const SizedBox(height: 12),
+                  _DimensionRow(
+                    title: 'Stock envelope (finished + allowance)',
+                    x: effectiveStockX,
+                    y: effectiveStockY,
+                    z: effectiveStockZ,
+                    label: 'Required stock',
+                  ),
+                  const SizedBox(height: 12),
+                  _DimensionRow(
+                    title: 'Machining allowance per side (mm)',
+                    x: allowanceX,
+                    y: allowanceY,
+                    z: allowanceZ,
+                    label: 'Per side',
+                  ),
+                ] else ...[
                   const SizedBox(height: 12),
                   InfoPanel(
                     title: 'No CAD analysis found',
@@ -316,6 +317,7 @@ class EstimateBreakdown extends StatelessWidget {
     final currency = JsonData.text(estimate['currency'], fallback: 'INR');
     final formatter = NumberFormat.simpleCurrency(name: currency);
     final lines = JsonData.firstMaps(estimate, const [
+      'lines',
       'line_items',
       'items',
       'breakdown',
@@ -327,10 +329,18 @@ class EstimateBreakdown extends StatelessWidget {
     );
     final perPiece = JsonData.firstMap(estimate, const ['per_piece']);
     final perPieceCost = perPiece['total_per_piece'] as num?;
-    final machiningMinutes = perPiece['machining_minutes'] as num?;
     final machiningHours = perPiece['machining_hours'] as num?;
     final materialCost = perPiece['material_cost'] as num?;
-    final machiningCost = perPiece['machining_cost'] as num?;
+    final materialDimText = JsonData.text(
+      estimate['material_dimensions_text'],
+      fallback: '',
+    );
+    final taxPercent = JsonData.number(estimate['tax_percent'], fallback: 0);
+    final hasTax = taxPercent > 0;
+    final labourRate = JsonData.number(
+      JsonData.firstMap(estimate, const ['rates'])['labor'],
+      fallback: 0,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -355,38 +365,39 @@ class EstimateBreakdown extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (materialCost != null)
-                            _PerPieceLine(
-                              label: 'Material cost',
-                              value: materialCost,
-                              icon: Icons.inventory_2_outlined,
+                          // Labour line — always shown, 0 unless a rate is specified
+                          _PerPieceLine(
+                            label: 'LABOUR',
+                            value: (machiningHours ?? 0).toDouble(),
+                            icon: Icons.factory_outlined,
+                            suffix: ' hrs',
+                            cost: formatter.format(
+                              (machiningHours ?? 0) * labourRate,
                             ),
-                          if (machiningCost != null)
-                            _PerPieceLine(
-                              label: 'Machining cost',
-                              value: machiningCost,
-                              icon: Icons.factory_outlined,
-                            ),
-                          if (machiningHours != null)
-                            _PerPieceLine(
-                              label: 'Machining time',
-                              value: machiningHours,
-                              icon: Icons.access_time,
-                              suffix: ' hours',
-                            ),
-                          if (machiningMinutes != null)
-                            _PerPieceLine(
-                              label: 'Machining minutes',
-                              value: machiningMinutes,
-                              icon: Icons.access_time,
-                              suffix: ' min',
-                            ),
+                            isTotal: false,
+                          ),
+                          const SizedBox(height: 12),
+                          // Raw material line — always shown with dimensions
+                          _PerPieceLine(
+                            label: 'RAW MATERIAL',
+                            value: (materialCost ?? 0).toDouble(),
+                            icon: Icons.inventory_2_outlined,
+                            suffix:
+                                materialDimText.isNotEmpty
+                                    ? ' ($materialDimText)'
+                                    : '',
+                            cost: materialCost != null
+                                ? formatter.format(materialCost)
+                                : formatter.format(0),
+                            isTotal: false,
+                          ),
                           const SizedBox(height: 16),
                           _PerPieceLine(
                             label: 'Per-part total',
-                            value: perPieceCost,
+                            value: (perPieceCost ?? 0).toDouble(),
                             icon: Icons.receipt_long_outlined,
                             isTotal: true,
+                            cost: formatter.format(perPieceCost ?? 0),
                           ),
                         ],
                       ),
@@ -413,7 +424,7 @@ class EstimateBreakdown extends StatelessWidget {
         SectionCard(
           title: 'Grand total',
           subtitle:
-              'Final estimated cost including overhead, margin, contingency, and tax.',
+              'Final estimated cost. Labour and other rates are 0 unless explicitly specified. Tax is not applied unless configured.',
           leading: const Icon(Icons.receipt_long_outlined),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -442,8 +453,7 @@ class EstimateBreakdown extends StatelessWidget {
                 ],
               ),
               if (estimate['base_total'] != null ||
-                  estimate['subtotal_before_tax'] != null ||
-                  estimate['tax'] != null) ...[
+                  estimate['subtotal_before_tax'] != null) ...[
                 const SizedBox(height: 8),
                 _TotalBreakdownRow(
                   label: 'Base total',
@@ -455,6 +465,9 @@ class EstimateBreakdown extends StatelessWidget {
                   value: estimate['subtotal_before_tax'],
                   formatter: formatter,
                 ),
+              ],
+              if (hasTax) ...[
+                const SizedBox(height: 8),
                 _TotalBreakdownRow(
                   label: 'Tax',
                   value: estimate['tax'],
@@ -491,6 +504,73 @@ class EstimateBreakdown extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _PerPieceLine extends StatelessWidget {
+  final String label;
+  final num value;
+  final IconData icon;
+  final bool isTotal;
+  final String? suffix;
+  final String cost;
+
+  const _PerPieceLine({
+    required this.label,
+    required this.value,
+    required this.icon,
+    this.isTotal = false,
+    this.suffix,
+    required this.cost,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 1,
+            child: Text(
+              '${value.toStringAsFixed(2)}${suffix ?? ''}',
+              textAlign: TextAlign.right,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontWeight: isTotal ? FontWeight.w700 : FontWeight.normal,
+                color: isTotal ? Theme.of(context).colorScheme.primary : null,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 1,
+            child: Text(
+              cost,
+              textAlign: TextAlign.right,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -570,49 +650,6 @@ class _DimensionValue extends StatelessWidget {
           style: Theme.of(context).textTheme.bodyMedium,
         ),
       ],
-    );
-  }
-}
-
-class _PerPieceLine extends StatelessWidget {
-  final String label;
-  final num? value;
-  final IconData icon;
-  final bool isTotal;
-  final String? suffix;
-
-  const _PerPieceLine({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.isTotal = false,
-    this.suffix,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Text(
-            value == null
-                ? '–'
-                : '${value!.toStringAsFixed(2)}${suffix ?? ''}',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              fontWeight: isTotal ? FontWeight.w700 : FontWeight.normal,
-              color: isTotal ? Theme.of(context).colorScheme.primary : null,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

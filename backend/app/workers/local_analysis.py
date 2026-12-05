@@ -14,6 +14,7 @@ from app.core.database import db_manager
 from app.models.jobeval import AnalysisJob, ManufacturingPlan, ProjectAnalysis, ProjectFile
 from app.services.cad_service import CADService
 from app.services.manufacturing_service import ManufacturingService
+from app.websockets.manager import manager
 
 
 def _cancel_requested(session: Any, job: AnalysisJob) -> bool:
@@ -44,6 +45,10 @@ def run_analysis_job(job_id: str) -> None:
         job.progress = 0.1
         job.started_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         session.commit()
+        manager.progress_threadsafe(
+            job.project_id, "importing", 10, "Importing CAD model"
+        )
+        manager.log_threadsafe(job.project_id, "INFO", "Analysis job started")
         file = session.get(ProjectFile, job.file_id) if job.file_id else None
         if file is None:
             model_files = (
@@ -63,6 +68,9 @@ def run_analysis_job(job_id: str) -> None:
         job.stage = "analyzing"
         job.progress = 0.35
         session.commit()
+        manager.progress_threadsafe(
+            job.project_id, "analyzing", 35, "Tessellating geometry"
+        )
         from app.core.config import get_settings
 
         settings = get_settings()
@@ -73,6 +81,9 @@ def run_analysis_job(job_id: str) -> None:
         job.stage = "recognizing"
         job.progress = 0.8
         session.commit()
+        manager.progress_threadsafe(
+            job.project_id, "recognizing", 80, "Recognizing manufacturing features"
+        )
         analysis_row = (
             session.execute(
                 select(ProjectAnalysis).where(ProjectAnalysis.project_id == job.project_id)
@@ -114,6 +125,14 @@ def run_analysis_job(job_id: str) -> None:
         }
         job.completed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         session.commit()
+        manager.progress_threadsafe(
+            job.project_id, "completed", 100, "Analysis complete"
+        )
+        manager.event_threadsafe(
+            job.project_id,
+            "analysis_completed",
+            {"job_id": job.id, "feature_count": len(result.get("features", []))},
+        )
     except Exception as exc:
         session.rollback()
         job = session.get(AnalysisJob, job_id)
@@ -126,6 +145,14 @@ def run_analysis_job(job_id: str) -> None:
                 __import__("datetime").timezone.utc
             )
             session.commit()
+            manager.progress_threadsafe(
+                job.project_id, "failed", 0, "Analysis failed"
+            )
+            manager.event_threadsafe(
+                job.project_id,
+                "analysis_failed",
+                {"job_id": job.id, "error": str(exc)},
+            )
     finally:
         session.close()
 
