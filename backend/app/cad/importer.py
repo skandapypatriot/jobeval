@@ -127,7 +127,9 @@ def _detect_iges_units(reader: IGESControl_Reader) -> dict[str, Any]:
         source = raw_name.lower() or "iges"
         factor = unit_value
     else:
-        return _assumed_units("The IGES unit declaration is invalid; millimetres assumed.", "iges_header")
+        return _assumed_units(
+            "The IGES unit declaration is invalid; millimetres assumed.", "iges_header"
+        )
 
     return {
         "source": source,

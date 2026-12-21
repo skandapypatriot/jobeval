@@ -15,8 +15,13 @@ def test_duplicate_merge_and_provenance():
         units_detected="mm",
         dimensions=[
             VlmDimension(
-                id="D-1-0001", kind="diameter", value=8.0, unit="mm",
-                raw_text="⌀8", bbox=[0.4, 0.5, 0.45, 0.55], confidence=0.9
+                id="D-1-0001",
+                kind="diameter",
+                value=8.0,
+                unit="mm",
+                raw_text="⌀8",
+                bbox=[0.4, 0.5, 0.45, 0.55],
+                confidence=0.9,
             )
         ],
     )
@@ -24,7 +29,14 @@ def test_duplicate_merge_and_provenance():
         __import__("app.analysis.drawing.merge", fromlist=["PageInputs"]).PageInputs(
             page_no=1,
             text_values=[
-                ExtractedValue("diameter", 8.0, "⌀8 ±0.1", (0.41, 0.52, 0.47, 0.56), tolerance=(0.1, -0.1), confidence=0.75)
+                ExtractedValue(
+                    "diameter",
+                    8.0,
+                    "⌀8 ±0.1",
+                    (0.41, 0.52, 0.47, 0.56),
+                    tolerance=(0.1, -0.1),
+                    confidence=0.75,
+                )
             ],
             text_notes=[],
             text_gdt=[],
@@ -45,20 +57,29 @@ def test_conflicting_values_kept():
         units_detected="mm",
         dimensions=[
             VlmDimension(
-                id="D-1-0001", kind="diameter", value=10.0, unit="mm",
-                raw_text="⌀10", bbox=[0.4, 0.5, 0.45, 0.55], confidence=0.8
+                id="D-1-0001",
+                kind="diameter",
+                value=10.0,
+                unit="mm",
+                raw_text="⌀10",
+                bbox=[0.4, 0.5, 0.45, 0.55],
+                confidence=0.8,
             )
         ],
     )
     from app.analysis.drawing.merge import PageInputs
+
     page = build_page_doc(
         PageInputs(
             page_no=1,
             text_values=[
                 ExtractedValue("diameter", 8.0, "⌀8", (0.41, 0.52, 0.47, 0.56), None, 0.75)
             ],
-            text_notes=[], text_gdt=[], text_spans=[],
-            vlm=vlm, classification="drawing",
+            text_notes=[],
+            text_gdt=[],
+            text_spans=[],
+            vlm=vlm,
+            classification="drawing",
         )
     )
     groups = {d.conflict_group for d in page.dimensions if d.conflict_group}

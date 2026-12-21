@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import threading
-from concurrent.futures import Future
 from pathlib import Path
 
 from app.core.db import session_factory
@@ -53,7 +52,7 @@ def enqueue_run(run_id: str) -> None:
             with _inflight_lock:
                 _inflight.discard(run_id)
 
-    future: Future = _get_executor().submit(_execute)
+    _get_executor().submit(_execute)
     return None
 
 
@@ -74,9 +73,13 @@ def recover_orphan_runs() -> int:
     try:
         with _inflight_lock:
             live = set(_inflight)
-        rows = session.execute(
-            select(Run).where(Run.status.in_([RunStatus.RUNNING, RunStatus.QUEUED]))
-        ).scalars().all()
+        rows = (
+            session.execute(
+                select(Run).where(Run.status.in_([RunStatus.RUNNING, RunStatus.QUEUED]))
+            )
+            .scalars()
+            .all()
+        )
         recovered = 0
         for run in rows:
             if run.id in live:

@@ -11,7 +11,11 @@ def test_intake_pdf_only_creates_quote(client, sample_files, wait_for_run):
     response = client.post(
         "/api/v1/intake",
         files=_files(
-            (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"),
+            (
+                sample_files["vector_pdf"].name,
+                sample_files["vector_pdf"].read_bytes(),
+                "application/pdf",
+            ),
         ),
         data={"name": "bracket-pdf-only", "quantity": 2, "currency": "INR"},
     )
@@ -69,7 +73,11 @@ def test_intake_cad_plus_pdf(client, sample_files, wait_for_run):
         "/api/v1/intake",
         files=_files(
             (sample_files["step"].name, sample_files["step"].read_bytes(), "application/step"),
-            (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"),
+            (
+                sample_files["vector_pdf"].name,
+                sample_files["vector_pdf"].read_bytes(),
+                "application/pdf",
+            ),
         ),
         data={"name": "cad-plus-pdf"},
     )
@@ -87,8 +95,10 @@ def test_intake_without_vlm_degrades_not_fail(client, sample_files, wait_for_run
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     monkeypatch.setenv("FAKE_VLM", "0")
     import app.core.settings as settings_module
+
     settings_module.get_settings.cache_clear()
     import app.core.db as db_module
+
     db_module.reset_engine()
     from fastapi.testclient import TestClient
 
@@ -99,7 +109,11 @@ def test_intake_without_vlm_degrades_not_fail(client, sample_files, wait_for_run
         response = client2.post(
             "/api/v1/intake",
             files=_files(
-                (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"),
+                (
+                    sample_files["vector_pdf"].name,
+                    sample_files["vector_pdf"].read_bytes(),
+                    "application/pdf",
+                ),
             ),
             data={"name": "no-vlm"},
         )
@@ -126,7 +140,11 @@ def test_pdf_broken(client, sample_files):
     response = client.post(
         "/api/v1/intake",
         files=_files(
-            (sample_files["broken_pdf"].name, sample_files["broken_pdf"].read_bytes(), "application/pdf"),
+            (
+                sample_files["broken_pdf"].name,
+                sample_files["broken_pdf"].read_bytes(),
+                "application/pdf",
+            ),
         ),
         data={"name": "broken"},
     )
@@ -136,12 +154,20 @@ def test_pdf_broken(client, sample_files):
 def test_idempotency(client, sample_files):
     base = {
         "files": _files(
-            (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"),
+            (
+                sample_files["vector_pdf"].name,
+                sample_files["vector_pdf"].read_bytes(),
+                "application/pdf",
+            ),
         ),
         "data": {"name": "idem"},
     }
-    r1 = client.post("/api/v1/intake", files=base["files"], data={**base["data"], "idempotency_key": "key-1"})
-    r2 = client.post("/api/v1/intake", files=base["files"], data={**base["data"], "idempotency_key": "key-1"})
+    r1 = client.post(
+        "/api/v1/intake", files=base["files"], data={**base["data"], "idempotency_key": "key-1"}
+    )
+    r2 = client.post(
+        "/api/v1/intake", files=base["files"], data={**base["data"], "idempotency_key": "key-1"}
+    )
     assert r1.status_code == 202, r1.text
     assert r2.status_code == 200, r2.text
     assert r1.json()["run_id"] == r2.json()["run_id"]

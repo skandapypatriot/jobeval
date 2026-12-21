@@ -45,9 +45,11 @@ def create_project(session: DbSession, name: str = "Untitled") -> dict:
 
 @router.get("/projects")
 def list_projects(session: DbSession) -> dict:
-    rows = session.execute(
-        select(Project).order_by(Project.created_at.desc()).limit(50)
-    ).scalars().all()
+    rows = (
+        session.execute(select(Project).order_by(Project.created_at.desc()).limit(50))
+        .scalars()
+        .all()
+    )
     return {
         "schema_version": 1,
         "items": [
@@ -79,7 +81,10 @@ def workspace(
 
     response = WorkspaceResponse(
         project=ProjectSummary(
-            id=project.id, name=project.name, status=project.status, created_at=iso(project.created_at)
+            id=project.id,
+            name=project.name,
+            status=project.status,
+            created_at=iso(project.created_at),
         ),
         assets=[
             AssetSummary(
@@ -170,9 +175,7 @@ def _drawing_slice(row: DrawingDoc, page_rows: list[DrawingPage]) -> DrawingSlic
         counts["gdt"] += len(page.get("gdt", []))
         grouped_holes = page.get("hole_groups", [])
         if grouped_holes:
-            counts["holes"] += sum(
-                int(group.get("quantity") or 0) for group in grouped_holes
-            )
+            counts["holes"] += sum(int(group.get("quantity") or 0) for group in grouped_holes)
         else:
             counts["holes"] += sum(
                 1 for dimension in page.get("dimensions", []) if dimension.get("kind") == "diameter"

@@ -34,7 +34,9 @@ def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("JOBEVAL_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("JOBEVAL_DATABASE_URL", f"sqlite:///{(tmp_path / 'data' / 'test.db').as_posix()}")
+    monkeypatch.setenv(
+        "JOBEVAL_DATABASE_URL", f"sqlite:///{(tmp_path / 'data' / 'test.db').as_posix()}"
+    )
     monkeypatch.setenv("FAKE_VLM", "1")
 
     import app.core.db as db_module

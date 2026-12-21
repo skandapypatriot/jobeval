@@ -37,9 +37,7 @@ def render_page_png(
             effective_dpi = int(MAX_LONG_EDGE_PX * 72.0 / long_edge_pt)
         matrix = pymupdf.Matrix(effective_dpi / 72.0, effective_dpi / 72.0)
         if rotation:
-            matrix = pymupdf.Matrix(effective_dpi / 72.0, effective_dpi / 72.0).prerotate(
-                -rotation
-            )
+            matrix = pymupdf.Matrix(effective_dpi / 72.0, effective_dpi / 72.0).prerotate(-rotation)
         pixmap = page.get_pixmap(matrix=matrix, alpha=False)
         data = pixmap.tobytes("png")
         return data, pixmap.width, pixmap.height

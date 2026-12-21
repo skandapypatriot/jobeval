@@ -6,7 +6,16 @@ from __future__ import annotations
 def _setup(client, sample_files):
     response = client.post(
         "/api/v1/intake",
-        files=[("files", (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"))],
+        files=[
+            (
+                "files",
+                (
+                    sample_files["vector_pdf"].name,
+                    sample_files["vector_pdf"].read_bytes(),
+                    "application/pdf",
+                ),
+            )
+        ],
         data={"name": "report-project"},
     )
     assert response.status_code == 202

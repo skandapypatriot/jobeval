@@ -39,9 +39,7 @@ PARSER_VERSION = f"drawing-3.0.0+{prompt_module.parser_version()}"
 
 class PdfEncrypted(AppError):
     def __init__(self) -> None:
-        super().__init__(
-            "PDF_ENCRYPTED", "The PDF is password protected.", status_code=422
-        )
+        super().__init__("PDF_ENCRYPTED", "The PDF is password protected.", status_code=422)
 
 
 class PdfTooManyPages(AppError):
@@ -165,7 +163,9 @@ def _analyze_pdf(
         classifications: list[str] = []
         for page_no in range(page_count):
             if cancel_check and cancel_check():
-                raise AppError("RUN_CANCELLED", "Cancelled during drawing analysis.", status_code=409)
+                raise AppError(
+                    "RUN_CANCELLED", "Cancelled during drawing analysis.", status_code=409
+                )
             layer = extract_text_layer(document[page_no], page_no + 1)
             layers.append(layer)
             classifications.append(classify_page(layer))
@@ -189,15 +189,11 @@ def _analyze_pdf(
             async def one(page_no: int) -> None:
                 async with semaphore:
                     if cancel_check and cancel_check():
-                        results[page_no] = AppError(
-                            "RUN_CANCELLED", "Cancelled.", status_code=409
-                        )
+                        results[page_no] = AppError("RUN_CANCELLED", "Cancelled.", status_code=409)
                         return
                     layer = layers[page_no - 1]
                     image, _width_px, _height_px = _render(document, page_no - 1, ai.page_dpi)
-                    cache_key = (
-                        f"{image_sha256(image)}:{ai.model}:{prompt_module.parser_version()}"
-                    )
+                    cache_key = f"{image_sha256(image)}:{ai.model}:{prompt_module.parser_version()}"
                     if cache_key in page_cache:
                         results[page_no] = page_cache[cache_key]
                         return
@@ -245,7 +241,9 @@ def _analyze_pdf(
 
         for page_no in range(1, page_count + 1):
             if cancel_check and cancel_check():
-                raise AppError("RUN_CANCELLED", "Cancelled during drawing analysis.", status_code=409)
+                raise AppError(
+                    "RUN_CANCELLED", "Cancelled during drawing analysis.", status_code=409
+                )
             layer = layers[page_no - 1]
             classification = classifications[page_no - 1]
             vlm = vlm_results.get(page_no)
@@ -265,9 +263,7 @@ def _analyze_pdf(
             text_notes: list[normalize_module.ExtractedValue] = []
             title_fields = normalize_module.extract_title_fields(layer)
             if text_bom_quantity is None:
-                text_bom_quantity, text_bom_evidence = normalize_module.extract_bom_quantity(
-                    layer
-                )
+                text_bom_quantity, text_bom_evidence = normalize_module.extract_bom_quantity(layer)
             text_title_fields[page_no] = title_fields
             if "material" in title_fields:
                 text_material = title_fields["material"][0]
@@ -404,9 +400,7 @@ def _analyze_pdf(
         filename_quantity = normalize_module.parse_filename_quantity(original_filename)
         filename_evidence = normalize_module.filename_quantity_evidence(original_filename)
         vlm_bom_quantity, vlm_bom_evidence = _best_vlm_bom_quantity(successful_vlm)
-        bom_quantity = (
-            vlm_bom_quantity if vlm_bom_quantity is not None else text_bom_quantity
-        )
+        bom_quantity = vlm_bom_quantity if vlm_bom_quantity is not None else text_bom_quantity
         bom_evidence = vlm_bom_evidence if vlm_bom_evidence is not None else text_bom_evidence
         if bom_quantity is not None and "quantity" not in doc.title_block:
             doc.title_block["quantity"] = TitleBlockField(
@@ -429,18 +423,11 @@ def _analyze_pdf(
             unit=doc.units,
         )
         doc.missing_required_views = sorted(
-            {
-                view
-                for page in page_docs
-                for view in page.missing_required_views
-                if view
-            }
+            {view for page in page_docs for view in page.missing_required_views if view}
         )
 
         confidences = [page.confidence for page in page_docs if page.confidence > 0]
-        doc.confidence = (
-            round(sum(confidences) / len(confidences), 4) if confidences else 0.0
-        )
+        doc.confidence = round(sum(confidences) / len(confidences), 4) if confidences else 0.0
         if units_source == UnitSource.ASSUMED:
             doc.confidence = round(min(doc.confidence, 0.75), 4)
         doc.confidence = confidence_module.calibrate_component_confidence(
@@ -449,11 +436,7 @@ def _analyze_pdf(
                 page.vlm_status in {VlmStatus.INVALID_JSON, VlmStatus.UNAVAILABLE}
                 and page.classification != "blank"
                 and not (
-                    page.dimensions
-                    or page.hole_groups
-                    or page.notes
-                    or page.gdt
-                    or page.views
+                    page.dimensions or page.hole_groups or page.notes or page.gdt or page.views
                 )
                 for page in page_docs
             ),
@@ -488,9 +471,7 @@ def _aggregate_title_block(results: list[VlmPageResult]) -> dict | None:
             if key == "evidence" or value is None or str(value).strip() == "":
                 continue
             evidence = field_evidence.get(key) or {}
-            confidence = float(
-                evidence.get("confidence", result.compute_page_confidence()) or 0.0
-            )
+            confidence = float(evidence.get("confidence", result.compute_page_confidence()) or 0.0)
             if key not in aggregate or confidence >= confidences.get(key, -1.0):
                 aggregate[key] = value
                 confidences[key] = confidence
@@ -544,9 +525,7 @@ def _best_vlm_bom_quantity(
             evidence = evidence or dict(title_evidence)
         if quantity is None:
             continue
-        confidence = float(
-            evidence.get("confidence", result.compute_page_confidence()) or 0.0
-        )
+        confidence = float(evidence.get("confidence", result.compute_page_confidence()) or 0.0)
         if confidence >= best_confidence:
             best_quantity = int(quantity)
             best_evidence = evidence
@@ -560,9 +539,7 @@ def _best_vlm_bom_quantity(
     return best_quantity, best_evidence
 
 
-def _select_vlm_pages(
-    classifications: list[str], policy: VlmPolicy, max_pages: int
-) -> list[int]:
+def _select_vlm_pages(classifications: list[str], policy: VlmPolicy, max_pages: int) -> list[int]:
     """Decide which 1-based pages go to the VLM (§7.1)."""
 
     count = len(classifications)
@@ -576,7 +553,11 @@ def _select_vlm_pages(
             if classification in {"scanned", "blank"}:
                 selected.append(page_no)
         else:  # auto: never skip a page merely for having embedded text
-            if classification in {"drawing", "scanned"} or classification == "text_dense" and count <= 12:
+            if (
+                classification in {"drawing", "scanned"}
+                or classification == "text_dense"
+                and count <= 12
+            ):
                 selected.append(page_no)
     if len(selected) > max_pages:
         capped = selected[:max_pages]

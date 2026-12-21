@@ -181,9 +181,7 @@ def _execute(session: Session, session_maker: sessionmaker, run_id: str) -> None
     context.set_stage(RunStage.INGESTING, "Preparing assets")
     session.commit()
 
-    asset_rows = list(
-        session.execute(select(RunAsset).where(RunAsset.run_id == run_id)).scalars()
-    )
+    asset_rows = list(session.execute(select(RunAsset).where(RunAsset.run_id == run_id)).scalars())
     assets = {row.asset_id: session.get(Asset, row.asset_id) for row in asset_rows}
     authority_id = next((row.asset_id for row in asset_rows if row.role == "authority"), None)
     authority = assets.get(authority_id) if authority_id else None
@@ -197,7 +195,11 @@ def _execute(session: Session, session_maker: sessionmaker, run_id: str) -> None
             None,
         )
     envelope = next(
-        (a for a in assets.values() if a and a.kind in {AssetKind.DRAWING_PDF, AssetKind.DRAWING_DXF}),
+        (
+            a
+            for a in assets.values()
+            if a and a.kind in {AssetKind.DRAWING_PDF, AssetKind.DRAWING_DXF}
+        ),
         None,
     )
 
@@ -350,7 +352,10 @@ def _drawing_stage(
             total = max(progress["total"], payload.get("page_no", 0))
             progress["total"] = max(total, progress["total"])
             if progress["total"]:
-                context.intra_stage(progress["done"] / progress["total"], f"Page {progress['done']} / {progress['total']}")
+                context.intra_stage(
+                    progress["done"] / progress["total"],
+                    f"Page {progress['done']} / {progress['total']}",
+                )
         context.emit(event_type, **payload)
 
     analysis_options: dict[str, Any] = {
@@ -600,7 +605,9 @@ def _brep_metrics(shape: Any, units: dict[str, Any]) -> dict[str, Any]:
     except ImportError:
         return metrics_from_brep(shape, units["conversion_factor"])
     try:
-        metrics = extract_shape_metrics(shape, source_type="brep", conversion_factor=units["conversion_factor"])
+        metrics = extract_shape_metrics(
+            shape, source_type="brep", conversion_factor=units["conversion_factor"]
+        )
     except Exception as exc:
         logger.warning("Shared B-rep geometry metrics failed; using the local fallback: %s", exc)
         return metrics_from_brep(shape, units["conversion_factor"])
@@ -869,7 +876,11 @@ def _drawing_envelope(drawing: DrawingDocModel) -> dict[str, float] | None:
     if not values:
         return None
     top = sorted(values, reverse=True)[:3]
-    size = {"x": top[0], "y": top[1] if len(top) > 1 else top[0], "z": top[2] if len(top) > 2 else top[0]}
+    size = {
+        "x": top[0],
+        "y": top[1] if len(top) > 1 else top[0],
+        "z": top[2] if len(top) > 2 else top[0],
+    }
     return size
 
 
@@ -907,7 +918,11 @@ def _synthetic_plan_from_drawing(drawing: DrawingDocModel, min_confidence: float
                     "setup_id": "S-Z",
                     "orientation": {"x": 0, "y": 0, "z": 1},
                     "estimated_minutes": round(
-                        minutes * max(0.5, min(3.0, (dimension.value_mm or dimension.value or 10.0) / 10.0)), 2
+                        minutes
+                        * max(
+                            0.5, min(3.0, (dimension.value_mm or dimension.value or 10.0) / 10.0)
+                        ),
+                        2,
                     ),
                     "tool": "end_mill" if op_type != "drilling" else "drill",
                     "confidence": dimension.confidence * 0.8,
@@ -970,7 +985,11 @@ def _fail(session: Session, run_id: str, exc: Exception) -> None:
                 ts=iso(utcnow()) or "",
                 level="ERROR",
                 type="done",
-                payload={"status": str(run.status), "code": run.error_code, "message": run.error_message},
+                payload={
+                    "status": str(run.status),
+                    "code": run.error_code,
+                    "message": run.error_message,
+                },
             )
         )
         session.commit()

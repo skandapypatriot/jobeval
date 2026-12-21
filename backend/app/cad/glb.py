@@ -133,9 +133,24 @@ def write_indexed_glb(
             },
         ],
         "bufferViews": [
-            {"buffer": 0, "byteOffset": position_offset, "byteLength": len(position_bytes), "target": 34962},
-            {"buffer": 0, "byteOffset": normal_offset, "byteLength": len(normal_bytes), "target": 34962},
-            {"buffer": 0, "byteOffset": index_offset, "byteLength": len(index_bytes), "target": 34963},
+            {
+                "buffer": 0,
+                "byteOffset": position_offset,
+                "byteLength": len(position_bytes),
+                "target": 34962,
+            },
+            {
+                "buffer": 0,
+                "byteOffset": normal_offset,
+                "byteLength": len(normal_bytes),
+                "target": 34962,
+            },
+            {
+                "buffer": 0,
+                "byteOffset": index_offset,
+                "byteLength": len(index_bytes),
+                "target": 34963,
+            },
         ],
         "buffers": [{"byteLength": len(binary)}],
     }

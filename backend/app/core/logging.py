@@ -34,9 +34,7 @@ def configure_logging(level: int = logging.INFO) -> None:
     if _CONFIGURED:
         return
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(
-        ContextFormatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
-    )
+    handler.setFormatter(ContextFormatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level)

@@ -183,5 +183,7 @@ def extract_archive(data: bytes) -> tuple[list[ParsedFile], list[dict[str, str]]
                 parsed.provenance = f"archive:{member.filename}"
                 files.append(parsed)
     except zipfile.BadZipFile as exc:
-        raise AppError("UNSUPPORTED_FILE", "The archive is not a valid ZIP file.", status_code=422) from exc
+        raise AppError(
+            "UNSUPPORTED_FILE", "The archive is not a valid ZIP file.", status_code=422
+        ) from exc
     return files, ignored

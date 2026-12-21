@@ -109,7 +109,5 @@ def parser_version() -> str:
 
     import hashlib
 
-    digest = hashlib.sha256(
-        f"{SYSTEM_PROMPT}\n{JSON_SCHEMA}".encode()
-    ).hexdigest()[:8]
+    digest = hashlib.sha256(f"{SYSTEM_PROMPT}\n{JSON_SCHEMA}".encode()).hexdigest()[:8]
     return f"{PROMPT_VERSION}-{digest}"

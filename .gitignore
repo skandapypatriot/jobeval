@@ -117,3 +117,9 @@ celerybeat.pid
 # PyInstaller
 *.manifest
 *.spec
+
+# Flutter Windows runner manifest is source, not a build artifact
+!frontend/windows/runner/runner.exe.manifest
+
+# Kotlin compiler session state
+.kotlin/

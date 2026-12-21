@@ -10,9 +10,21 @@ def test_stock_and_mass():
     material = MaterialSettings(name="Al 6061", density_kg_m3=2700, price_per_kg=420)
     pricing = PricingSettings()
     result = estimator.estimate(
-        basis="cad", bbox_size_mm={"x": 100, "y": 50, "z": 20},
-        material=material, pricing=pricing,
-        plan={"operations": [{"operation_id": "OP-1", "type": "drilling", "estimated_minutes": 10.0, "auto_costed": True}], "excluded_operations": []},
+        basis="cad",
+        bbox_size_mm={"x": 100, "y": 50, "z": 20},
+        material=material,
+        pricing=pricing,
+        plan={
+            "operations": [
+                {
+                    "operation_id": "OP-1",
+                    "type": "drilling",
+                    "estimated_minutes": 10.0,
+                    "auto_costed": True,
+                }
+            ],
+            "excluded_operations": [],
+        },
         quantity=2,
     )
     # stock with 2mm per side allowance: (104 x 54 x 24) = 134784 mm3
@@ -25,12 +37,14 @@ def test_missing_material_price_uses_explicit_catalog_fallback():
     material = MaterialSettings(name="Al 6061", density_kg_m3=2700, price_per_kg=None)
     pricing = PricingSettings()
     result = estimator.estimate(
-        basis="cad", bbox_size_mm={"x": 100, "y": 50, "z": 20},
-        material=material, pricing=pricing,
+        basis="cad",
+        bbox_size_mm={"x": 100, "y": 50, "z": 20},
+        material=material,
+        pricing=pricing,
         plan={"operations": [], "excluded_operations": []},
         quantity=1,
     )
-    material_line = next(l for l in result["lines"] if l.id == "material")
+    material_line = next(line for line in result["lines"] if line.id == "material")
     assert material_line.subtotal is not None
     assert material_line.subtotal > 0
     assert material_line.checked is True
@@ -42,11 +56,25 @@ def test_missing_material_price_uses_explicit_catalog_fallback():
 
 def test_totals_order():
     material = MaterialSettings(name="Al 6061", density_kg_m3=2700, price_per_kg=420)
-    pricing = PricingSettings(overhead_percent=10, margin_percent=15, contingency_percent=5, tax_percent=0)
+    pricing = PricingSettings(
+        overhead_percent=10, margin_percent=15, contingency_percent=5, tax_percent=0
+    )
     result = estimator.estimate(
-        basis="cad", bbox_size_mm={"x": 100, "y": 50, "z": 20},
-        material=material, pricing=pricing,
-        plan={"operations": [{"operation_id": "OP-1", "type": "drilling", "estimated_minutes": 60.0, "auto_costed": True}], "excluded_operations": []},
+        basis="cad",
+        bbox_size_mm={"x": 100, "y": 50, "z": 20},
+        material=material,
+        pricing=pricing,
+        plan={
+            "operations": [
+                {
+                    "operation_id": "OP-1",
+                    "type": "drilling",
+                    "estimated_minutes": 60.0,
+                    "auto_costed": True,
+                }
+            ],
+            "excluded_operations": [],
+        },
         quantity=1,
     )
     base = result["totals"].base
@@ -62,11 +90,24 @@ def test_checkbox_excludes_line():
     material = MaterialSettings(name="Al 6061", density_kg_m3=2700, price_per_kg=420)
     pricing = PricingSettings()
     result = estimator.estimate(
-        basis="cad", bbox_size_mm={"x": 100, "y": 50, "z": 20},
-        material=material, pricing=pricing,
-        plan={"operations": [{"operation_id": "OP-1", "type": "drilling", "estimated_minutes": 10.0, "auto_costed": True}], "excluded_operations": []},
-        quantity=1, included_line_ids=["material"],
+        basis="cad",
+        bbox_size_mm={"x": 100, "y": 50, "z": 20},
+        material=material,
+        pricing=pricing,
+        plan={
+            "operations": [
+                {
+                    "operation_id": "OP-1",
+                    "type": "drilling",
+                    "estimated_minutes": 10.0,
+                    "auto_costed": True,
+                }
+            ],
+            "excluded_operations": [],
+        },
+        quantity=1,
+        included_line_ids=["material"],
     )
-    machine_lines = [l for l in result["lines"] if l.group == "Machining"]
-    assert all(not l.checked for l in machine_lines)
+    machine_lines = [line for line in result["lines"] if line.group == "Machining"]
+    assert all(not line.checked for line in machine_lines)
     assert result["totals"].total > 0

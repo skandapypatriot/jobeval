@@ -164,9 +164,7 @@ class VlmClient:
                 await self._backoff(attempt)
                 continue
             if response.status_code >= 500:
-                last_error = VlmUnavailable(
-                    f"Vision model server error ({response.status_code})"
-                )
+                last_error = VlmUnavailable(f"Vision model server error ({response.status_code})")
                 await self._backoff(attempt)
                 continue
             if response.status_code == 400 and use_json_mode:

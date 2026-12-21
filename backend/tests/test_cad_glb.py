@@ -115,7 +115,9 @@ def test_step_and_iges_are_imported_by_ocp(tmp_path: Path, sample_files) -> None
     assert validate_glb(iges_target.read_bytes())["meshes"]
 
 
-def test_model_route_serves_cached_glb_with_validators(client, wait_for_run, tmp_path: Path) -> None:
+def test_model_route_serves_cached_glb_with_validators(
+    client, wait_for_run, tmp_path: Path
+) -> None:
     response = client.post(
         "/api/v1/intake",
         files=[("files", ("triangle.stl", _binary_stl(), "model/stl"))],

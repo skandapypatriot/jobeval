@@ -61,9 +61,7 @@ def run_drawing(run: RunPath, session: DbSession) -> dict:
 def run_drawing_page(run: RunPath, page_no: int, session: DbSession) -> dict:
     page = (
         session.execute(
-            select(DrawingPage).where(
-                DrawingPage.run_id == run.id, DrawingPage.page_no == page_no
-            )
+            select(DrawingPage).where(DrawingPage.run_id == run.id, DrawingPage.page_no == page_no)
         )
         .scalars()
         .first()

@@ -6,7 +6,16 @@ from __future__ import annotations
 def _up(client, sample_files, name):
     return client.post(
         "/api/v1/intake",
-        files=[("files", (sample_files["vector_pdf"].name, sample_files["vector_pdf"].read_bytes(), "application/pdf"))],
+        files=[
+            (
+                "files",
+                (
+                    sample_files["vector_pdf"].name,
+                    sample_files["vector_pdf"].read_bytes(),
+                    "application/pdf",
+                ),
+            )
+        ],
         data={"name": name},
     )
 
@@ -31,7 +40,16 @@ def test_pdf_only_draws_vlm_on_vector_pdf(client, sample_files, wait_for_run):
 def test_inch_pdf_units_native(client, sample_files, wait_for_run):
     response = client.post(
         "/api/v1/intake",
-        files=[("files", (sample_files["inch_pdf"].name, sample_files["inch_pdf"].read_bytes(), "application/pdf"))],
+        files=[
+            (
+                "files",
+                (
+                    sample_files["inch_pdf"].name,
+                    sample_files["inch_pdf"].read_bytes(),
+                    "application/pdf",
+                ),
+            )
+        ],
         data={"name": "inch-pdf"},
     )
     assert response.status_code == 202

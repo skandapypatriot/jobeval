@@ -184,8 +184,7 @@ def compute_confidence(
             "Material price is missing; the quote uses a documented catalog fallback rate.",
         )
     if (cad is None or not cad.features) and (
-        drawing is None
-        or not any(page.dimensions or page.hole_groups for page in drawing.pages)
+        drawing is None or not any(page.dimensions or page.hole_groups for page in drawing.pages)
     ):
         add_penalty(
             "NO_FEATURES",
@@ -286,13 +285,7 @@ def _drawing_severe_reasons(drawing: DrawingDocModel | None) -> list[str]:
     failed_pages = []
     illegible_pages = []
     for page in drawing.pages:
-        structured = (
-            page.dimensions
-            + page.hole_groups
-            + page.notes
-            + page.gdt
-            + page.views
-        )
+        structured = page.dimensions + page.hole_groups + page.notes + page.gdt + page.views
         if (
             page.classification != "blank"
             and page.vlm_status in {"invalid_json", "failed", "unavailable"}

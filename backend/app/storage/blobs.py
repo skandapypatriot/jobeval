@@ -10,7 +10,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from app.core.ids import bytes_sha256
+from app.core.ids import bytes_sha256  # noqa: F401 - reused via app.storage.blobs
 from app.core.settings import get_settings
 
 

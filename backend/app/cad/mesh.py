@@ -86,7 +86,9 @@ def load_stl_mesh(path: Path | str) -> Any:
     return loaded
 
 
-def _trimesh_from_arrays(vertices: list[tuple[float, float, float]], triangles: list[tuple[int, int, int]]) -> Any:
+def _trimesh_from_arrays(
+    vertices: list[tuple[float, float, float]], triangles: list[tuple[int, int, int]]
+) -> Any:
     try:
         import trimesh
     except ImportError as exc:  # pragma: no cover - dependency is declared

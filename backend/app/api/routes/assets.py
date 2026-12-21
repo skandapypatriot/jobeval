@@ -30,9 +30,6 @@ def page_image(
     page_no: int,
     dpi: int = Query(default=150, ge=72, le=600),
 ) -> Response:
-    from app.core.settings import get_settings
-
-    settings = get_settings()
     rotation = 0
     data = image_store.cached_page_image(asset.sha256, dpi, page_no, rotation)
     etag = f'"page-{asset.sha256[:16]}-{dpi}-{page_no}"'

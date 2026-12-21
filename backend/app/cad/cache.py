@@ -101,11 +101,7 @@ def _valid_cached_model(path: Path) -> bool:
         if len(header) < 20:
             return False
         magic, version, total_length = struct.unpack_from("<4sII", header, 0)
-        return (
-            magic == b"glTF"
-            and version == 2
-            and total_length == path.stat().st_size
-        )
+        return magic == b"glTF" and version == 2 and total_length == path.stat().st_size
     except (OSError, ValueError):
         return False
 

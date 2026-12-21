@@ -126,40 +126,50 @@ def project_model_head(
 def _find_cad_authority(project_id: str, session: Session) -> Asset | None:
     """Find the authority assigned by the latest run, then fall back to CAD assets."""
 
-    asset_id = session.execute(
-        select(RunAsset.asset_id)
-        .join(Run, Run.id == RunAsset.run_id)
-        .where(
-            Run.project_id == project_id,
-            RunAsset.role == "authority",
-            RunAsset.asset_id.in_(
-                select(Asset.id).where(
-                    Asset.project_id == project_id,
-                    Asset.kind.in_([AssetKind.CAD_STEP, AssetKind.CAD_STL]),
-                )
-            ),
+    asset_id = (
+        session.execute(
+            select(RunAsset.asset_id)
+            .join(Run, Run.id == RunAsset.run_id)
+            .where(
+                Run.project_id == project_id,
+                RunAsset.role == "authority",
+                RunAsset.asset_id.in_(
+                    select(Asset.id).where(
+                        Asset.project_id == project_id,
+                        Asset.kind.in_([AssetKind.CAD_STEP, AssetKind.CAD_STL]),
+                    )
+                ),
+            )
+            .order_by(Run.created_at.desc())
+            .limit(1)
         )
-        .order_by(Run.created_at.desc())
-        .limit(1)
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
     if asset_id:
         asset = session.get(Asset, asset_id)
         if asset is not None:
             return asset
 
-    return session.execute(
-        select(Asset)
-        .where(
-            Asset.project_id == project_id,
-            Asset.kind.in_([AssetKind.CAD_STEP, AssetKind.CAD_STL]),
+    return (
+        session.execute(
+            select(Asset)
+            .where(
+                Asset.project_id == project_id,
+                Asset.kind.in_([AssetKind.CAD_STEP, AssetKind.CAD_STL]),
+            )
+            .order_by(Asset.created_at.desc())
+            .limit(1)
         )
-        .order_by(Asset.created_at.desc())
-        .limit(1)
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
 
 
 def _safe_filename(value: str) -> str:
-    cleaned = "".join(character if character.isalnum() or character in "-_" else "-" for character in value)
+    cleaned = "".join(
+        character if character.isalnum() or character in "-_" else "-" for character in value
+    )
     return (cleaned.strip("-") or "model")[:80]
 
 

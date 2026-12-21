@@ -96,7 +96,10 @@ def cancel_run(run: RunPath, session: DbSession) -> RunView:
 
 @router.get("/runs/{run_id}/events")
 def run_events(
-    run: RunPath, session: DbSession, after_seq: int = Query(default=0, ge=0), limit: int = Query(default=500, ge=1, le=2000)
+    run: RunPath,
+    session: DbSession,
+    after_seq: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=2000),
 ) -> dict:
     from app.domain.models import RunEvent
 
@@ -114,7 +117,13 @@ def run_events(
         "schema_version": 1,
         "run_id": run.id,
         "items": [
-            {"seq": row.seq, "ts": row.ts, "type": row.type, "level": row.level, "payload": row.payload}
+            {
+                "seq": row.seq,
+                "ts": row.ts,
+                "type": row.type,
+                "level": row.level,
+                "payload": row.payload,
+            }
             for row in rows
         ],
     }

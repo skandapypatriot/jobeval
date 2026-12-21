@@ -70,7 +70,13 @@ async def run_socket(websocket: WebSocket, run_id: str) -> None:
         )
         for row in rows:
             await websocket.send_json(
-                {"seq": row.seq, "ts": row.ts, "type": row.type, "level": row.level, "payload": row.payload}
+                {
+                    "seq": row.seq,
+                    "ts": row.ts,
+                    "type": row.type,
+                    "level": row.level,
+                    "payload": row.payload,
+                }
             )
         last_seq = rows[-1].seq if rows else after_seq
 
@@ -93,7 +99,13 @@ async def run_socket(websocket: WebSocket, run_id: str) -> None:
                 )
                 for row in fresh:
                     await websocket.send_json(
-                        {"seq": row.seq, "ts": row.ts, "type": row.type, "level": row.level, "payload": row.payload}
+                        {
+                            "seq": row.seq,
+                            "ts": row.ts,
+                            "type": row.type,
+                            "level": row.level,
+                            "payload": row.payload,
+                        }
                     )
                     last_seq = row.seq
                 if fresh:

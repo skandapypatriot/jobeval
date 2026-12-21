@@ -140,7 +140,9 @@ def plan(
 
     operations: list[dict[str, Any]] = []
     for feature in features:
-        operation_type, tool = _OPERATION_BY_FEATURE.get(feature.type, ("profile_milling", "end_mill"))
+        operation_type, tool = _OPERATION_BY_FEATURE.get(
+            feature.type, ("profile_milling", "end_mill")
+        )
         size = float(feature.diameter_mm or feature.depth_mm or 10.0)
         base = _BASE_MINUTES.get(operation_type, 4.0)
         minutes = round(base * max(0.5, min(3.0, size / 10.0)), 2)
@@ -158,7 +160,11 @@ def plan(
                 "feature_ids": [feature.id],
                 "setup_id": setup_by_feature.get(feature.id, setups[0]["setup_id"]),
                 "orientation": next(
-                    (s["orientation"] for s in setups if s["setup_id"] == setup_by_feature.get(feature.id)),
+                    (
+                        s["orientation"]
+                        for s in setups
+                        if s["setup_id"] == setup_by_feature.get(feature.id)
+                    ),
                     setups[0]["orientation"],
                 ),
                 "estimated_minutes": minutes,
@@ -183,17 +189,14 @@ def plan(
         confidence = float(operation["confidence"])
         if confidence < min_confidence:
             reason = (
-                f"confidence {confidence:.2f} is below extraction threshold "
-                f"{min_confidence:.2f}"
+                f"confidence {confidence:.2f} is below extraction threshold {min_confidence:.2f}"
             )
         else:
             reason = (
                 f"confidence {confidence:.2f} is below auto-costing threshold "
                 f"{costing_threshold:.2f}"
             )
-        suggested_price, pricing_basis = _suggested_price(
-            float(operation["estimated_minutes"])
-        )
+        suggested_price, pricing_basis = _suggested_price(float(operation["estimated_minutes"]))
         excluded.append(
             {
                 "operation_id": operation["operation_id"],

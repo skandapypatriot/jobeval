@@ -23,9 +23,7 @@ _GROUPED_HOLE = re.compile(
     rf"(?P<diameter>(?:[Ø⌀⏀]\s*{_NUMBER})|(?:DIA\.?\s*{_NUMBER}))",
     re.IGNORECASE,
 )
-_GROUPED_HOLE_DEPTH = re.compile(
-    rf"(?:DEPTH|DEP|↧)\s*({_NUMBER})", re.IGNORECASE
-)
+_GROUPED_HOLE_DEPTH = re.compile(rf"(?:DEPTH|DEP|↧)\s*({_NUMBER})", re.IGNORECASE)
 _GROUPED_HOLE_THROUGH = re.compile(r"\bTHRU(?:GH)?\b", re.IGNORECASE)
 _GROUPED_HOLE_COUNTERSINK = re.compile(r"(?:⌵|COUNTER\s*SINK|CSK)", re.IGNORECASE)
 _GROUPED_HOLE_COUNTERSINK_SIZE = re.compile(
@@ -43,20 +41,14 @@ _BOM_QUANTITY = re.compile(
     r"(?<![A-Z0-9])(?:QTY|Q'TY|QUANTITY)\s*[:#=]?\s*(\d{1,6})(?![A-Z0-9])",
     re.IGNORECASE,
 )
-_SYMBOL_DIAMETER = re.compile(
-    rf"(?:⌀|Ø|⏀|DIA\.?|DIAMETER)\s*({_NUMBER})", re.IGNORECASE
-)
+_SYMBOL_DIAMETER = re.compile(rf"(?:⌀|Ø|⏀|DIA\.?|DIAMETER)\s*({_NUMBER})", re.IGNORECASE)
 _RADIUS = re.compile(rf"(?<![A-Z])R\s*({_NUMBER})", re.IGNORECASE)
-_THREAD = re.compile(
-    rf"(?:M|UNC|UNF|NPT)\s*({_NUMBER})(?:\s*[x×]\s*({_NUMBER}))?", re.IGNORECASE
-)
+_THREAD = re.compile(rf"(?:M|UNC|UNF|NPT)\s*({_NUMBER})(?:\s*[x×]\s*({_NUMBER}))?", re.IGNORECASE)
 _DEPTH = re.compile(rf"(?:DEPTH|DP|↧|THRU\s+{_NUMBER})\s*({_NUMBER})?", re.IGNORECASE)
 _CHAMFER = re.compile(rf"(?:CHAMFER|CHM)\s*({_NUMBER})", re.IGNORECASE)
 _ANGLE = re.compile(rf"({_NUMBER})\s*(?:°|DEG)", re.IGNORECASE)
 _TOLERANCE = re.compile(rf"±\s*({_NUMBER})")
-_PLUS_MINUS = re.compile(
-    rf"(?:\+\s*({_NUMBER})\s*/?\s*-\s*({_NUMBER})|({_NUMBER})\s+({_NUMBER}))?"
-)
+_PLUS_MINUS = re.compile(rf"(?:\+\s*({_NUMBER})\s*/?\s*-\s*({_NUMBER})|({_NUMBER})\s+({_NUMBER}))?")
 _INCH_MARK = re.compile(rf'({_NUMBER})\s*"')
 _UNIT_DECLARATIONS = [
     (re.compile(r"ALL\s+DIMENSIONS?\s+(?:ARE\s+)?IN\s+INCH", re.IGNORECASE), "inch"),
@@ -78,7 +70,9 @@ _TITLE_PATTERNS = {
         r"(?:MATERIAL|MATERIAL SPEC|MAT'L)\s*[:#]?\s*([A-Z0-9][A-Z0-9 \-\+/\.]{1,60})",
         re.IGNORECASE,
     ),
-    "finish": re.compile(r"(?:FINISH|SURFACE TREATMENT)\s*[:#]?\s*([A-Z0-9][A-Z0-9 \-\+/\.]{1,60})", re.IGNORECASE),
+    "finish": re.compile(
+        r"(?:FINISH|SURFACE TREATMENT)\s*[:#]?\s*([A-Z0-9][A-Z0-9 \-\+/\.]{1,60})", re.IGNORECASE
+    ),
     "scale": re.compile(r"SCALE\s*[:#]?\s*(\d+\s*:\s*\d+)", re.IGNORECASE),
     "sheet": re.compile(r"SHEET\s*[:#]?\s*(\d+\s*(?:OF|/)\s*\d+|\d+)", re.IGNORECASE),
     "tolerance": re.compile(
@@ -134,7 +128,9 @@ def detect_unit_from_texts(texts: list[str]) -> tuple[str, float]:
     for text in texts:
         for pattern, unit in _UNIT_DECLARATIONS:
             if pattern.search(text):
-                weight = 0.9 if "UNITS" in pattern.pattern or "DIMENSIONS" in pattern.pattern else 0.6
+                weight = (
+                    0.9 if "UNITS" in pattern.pattern or "DIMENSIONS" in pattern.pattern else 0.6
+                )
                 scores[unit] = max(scores.get(unit, 0.0), weight)
     if not scores:
         return "unknown", 0.0
@@ -162,9 +158,7 @@ def extract_values(layer: TextLayer, unit: str) -> list[ExtractedValue]:
             if key not in seen:
                 seen.add(key)
                 results.append(
-                    ExtractedValue(
-                        "diameter", value, text.strip(), span.bbox, tolerance, 0.75
-                    )
+                    ExtractedValue("diameter", value, text.strip(), span.bbox, tolerance, 0.75)
                 )
         for match in _RADIUS.finditer(text):
             if _REV_LIKE.match(text, match.start() - 1):
@@ -175,9 +169,7 @@ def extract_values(layer: TextLayer, unit: str) -> list[ExtractedValue]:
             key = ("radius", value)
             if key not in seen:
                 seen.add(key)
-                results.append(
-                    ExtractedValue("radius", value, text.strip(), span.bbox, None, 0.7)
-                )
+                results.append(ExtractedValue("radius", value, text.strip(), span.bbox, None, 0.7))
         for match in _THREAD.finditer(text):
             value = _to_float(match.group(1))
             if value is None:
@@ -185,9 +177,7 @@ def extract_values(layer: TextLayer, unit: str) -> list[ExtractedValue]:
             key = ("thread", value)
             if key not in seen:
                 seen.add(key)
-                results.append(
-                    ExtractedValue("thread", value, text.strip(), span.bbox, None, 0.7)
-                )
+                results.append(ExtractedValue("thread", value, text.strip(), span.bbox, None, 0.7))
         for match in _DEPTH.finditer(text):
             value = _to_float(match.group(1))
             if value is None:
@@ -195,9 +185,7 @@ def extract_values(layer: TextLayer, unit: str) -> list[ExtractedValue]:
             key = ("depth", value)
             if key not in seen:
                 seen.add(key)
-                results.append(
-                    ExtractedValue("depth", value, text.strip(), span.bbox, None, 0.65)
-                )
+                results.append(ExtractedValue("depth", value, text.strip(), span.bbox, None, 0.65))
         for match in _CHAMFER.finditer(text):
             value = _to_float(match.group(1))
             if value is None:
@@ -215,9 +203,7 @@ def extract_values(layer: TextLayer, unit: str) -> list[ExtractedValue]:
             key = ("angle", value)
             if key not in seen:
                 seen.add(key)
-                results.append(
-                    ExtractedValue("angle", value, text.strip(), span.bbox, None, 0.6)
-                )
+                results.append(ExtractedValue("angle", value, text.strip(), span.bbox, None, 0.6))
     return results
 
 
@@ -536,9 +522,7 @@ def extract_ordinate_envelope(
             "confidence": round(max(0.0, min(1.0, axis_confidence)), 4),
         }
 
-    max_coordinates = {
-        axis: values["max_coordinate"] for axis, values in axes.items()
-    }
+    max_coordinates = {axis: values["max_coordinate"] for axis, values in axes.items()}
     overall_size = {axis: values["extent"] for axis, values in axes.items()}
     datum = sorted(datums, key=lambda item: (not item["is_datum"], item["axis"] or ""))[0]
     confidences = [float(item["confidence"]) for item in ordinates]
@@ -601,9 +585,7 @@ def extract_gdt(layer: TextLayer) -> list[ExtractedValue]:
             value = _to_float(number.group(0)) if number else None
             if value is None:
                 continue
-            results.append(
-                ExtractedValue(kind, value, span.text.strip(), span.bbox, None, 0.6)
-            )
+            results.append(ExtractedValue(kind, value, span.text.strip(), span.bbox, None, 0.6))
             break
     return results
 

@@ -37,12 +37,13 @@ def get_asset(asset_id: str, session: DbSession) -> Asset:
 
 
 def latest_run(project: Project, session: Session) -> Run | None:
-    return session.execute(
-        select(Run)
-        .where(Run.project_id == project.id)
-        .order_by(Run.created_at.desc())
-        .limit(1)
-    ).scalars().first()
+    return (
+        session.execute(
+            select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc()).limit(1)
+        )
+        .scalars()
+        .first()
+    )
 
 
 def require_run(run_id: str, session: Session) -> Run:

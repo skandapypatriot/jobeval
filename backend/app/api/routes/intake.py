@@ -67,11 +67,18 @@ async def intake(
         if item.kind == AssetKind.ARCHIVE:
             inner_files, inner_ignored = file_validation.extract_archive(data)
             parsed.extend(inner_files)
-            ignored.extend(IntakeIgnored(name=entry["name"], reason=entry["reason"]) for entry in inner_ignored)
+            ignored.extend(
+                IntakeIgnored(name=entry["name"], reason=entry["reason"]) for entry in inner_ignored
+            )
         else:
             parsed.append(item)
 
-    usable = [item for item in parsed if item.kind in {AssetKind.CAD_STEP, AssetKind.CAD_STL, AssetKind.DRAWING_PDF, AssetKind.DRAWING_DXF}]
+    usable = [
+        item
+        for item in parsed
+        if item.kind
+        in {AssetKind.CAD_STEP, AssetKind.CAD_STL, AssetKind.DRAWING_PDF, AssetKind.DRAWING_DXF}
+    ]
     if not usable:
         raise AppError(
             "UNSUPPORTED_FILE",
@@ -82,16 +89,25 @@ async def intake(
 
     # Idempotency: same key + project name returns the existing run.
     if idempotency_key:
-        existing = session.execute(
-            select(Run).where(Run.idempotency_key == idempotency_key).order_by(Run.created_at.desc()).limit(1)
-        ).scalars().first()
+        existing = (
+            session.execute(
+                select(Run)
+                .where(Run.idempotency_key == idempotency_key)
+                .order_by(Run.created_at.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
         if existing is not None:
             project = session.get(Project, existing.project_id)
             if project is not None:
                 body = _intake_response(session, project, existing, [], ignored)
                 return JSONResponse(status_code=200, content=body.model_dump(mode="json"))
 
-    project = Project(id=new_id(), name=(name or stem_of(usable[0].name))[:200], status=ProjectStatus.PROCESSING)
+    project = Project(
+        id=new_id(), name=(name or stem_of(usable[0].name))[:200], status=ProjectStatus.PROCESSING
+    )
     session.add(project)
     session.flush()
 
@@ -101,13 +117,17 @@ async def intake(
     roles: dict[str, AssetRole] = {}
     for item in usable:
         sha = blobs.bytes_sha256(item.data)
-        existing_asset = session.execute(
-            select(Asset).where(
-                Asset.project_id == project.id,
-                Asset.sha256 == sha,
-                Asset.kind == item.kind,
+        existing_asset = (
+            session.execute(
+                select(Asset).where(
+                    Asset.project_id == project.id,
+                    Asset.sha256 == sha,
+                    Asset.kind == item.kind,
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
         if existing_asset is not None:
             assets.append(existing_asset)
         else:
@@ -152,7 +172,11 @@ async def intake(
     session.add(run)
     session.flush()
     for asset in assets:
-        session.add(RunAsset(run_id=run.id, asset_id=asset.id, role=str(roles.get(asset.id, AssetRole.REFERENCE))))
+        session.add(
+            RunAsset(
+                run_id=run.id, asset_id=asset.id, role=str(roles.get(asset.id, AssetRole.REFERENCE))
+            )
+        )
     session.commit()
 
     enqueue_run(run.id)

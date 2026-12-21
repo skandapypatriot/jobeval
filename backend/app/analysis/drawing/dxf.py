@@ -202,16 +202,12 @@ def _dimension_kind(entity: DXFEntity) -> str:
         dimtype = int(entity.dxf.dimtype) & 7
     except Exception:
         return "linear"
-    return {0: "linear", 1: "linear", 2: "angle", 3: "diameter", 4: "radius"}.get(
-        dimtype, "linear"
-    )
+    return {0: "linear", 1: "linear", 2: "angle", 3: "diameter", 4: "radius"}.get(dimtype, "linear")
 
 
 def _entity_bbox(entity: DXFEntity) -> tuple[float, float, float, float] | None:
     try:
-        if hasattr(entity, "dxf") and all(
-            hasattr(entity.dxf, name) for name in ("insert",)
-        ):
+        if hasattr(entity, "dxf") and all(hasattr(entity.dxf, name) for name in ("insert",)):
             pass
         bbox = entity.bbox() if hasattr(entity, "bbox") else None
         if bbox is None:

@@ -82,7 +82,9 @@ def get_settings_model(session: Session) -> SettingsModel:
 
     ai.api_key = None
     ai.api_key_configured = bool(
-        read_secret("ai_api_key") or os.environ.get("NVIDIA_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        read_secret("ai_api_key")
+        or os.environ.get("NVIDIA_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
     )
     updated = session.get(Setting, "pricing")
     return SettingsModel(
@@ -123,6 +125,10 @@ def get_ai_runtime(session: Session) -> AiSettings:
     """AI settings with the secret resolved for an actual VLM call."""
 
     ai = AiSettings(**_load_section(session, "ai"))
-    secret = read_secret("ai_api_key") or os.environ.get("NVIDIA_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    secret = (
+        read_secret("ai_api_key")
+        or os.environ.get("NVIDIA_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+    )
     ai.api_key = secret
     return ai

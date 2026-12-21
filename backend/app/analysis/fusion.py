@@ -78,12 +78,8 @@ def fuse(inputs: FusionInputs) -> dict[str, Any]:
     ]
     matched_features: set[str] = set()
     if cad_size is not None and envelope_dims:
-        cad_sizes = sorted(
-            [cad_size.x, cad_size.y, cad_size.z], reverse=True
-        )
-        drawing_sizes = sorted(
-            [dim.value_mm for dim, _ in envelope_dims], reverse=True
-        )[:3]
+        cad_sizes = sorted([cad_size.x, cad_size.y, cad_size.z], reverse=True)
+        drawing_sizes = sorted([dim.value_mm for dim, _ in envelope_dims], reverse=True)[:3]
         used: set[int] = set()
         envelope_checks = 0
         for cad_value in cad_sizes:
@@ -94,7 +90,9 @@ def fuse(inputs: FusionInputs) -> dict[str, Any]:
                 if index in used:
                     continue
                 delta = abs(cad_value - drawing_value)
-                tolerance = max(ENVELOPE_TOLERANCE_MM, ENVELOPE_TOLERANCE_REL * max(cad_value, drawing_value))
+                tolerance = max(
+                    ENVELOPE_TOLERANCE_MM, ENVELOPE_TOLERANCE_REL * max(cad_value, drawing_value)
+                )
                 if best_delta is None or delta < best_delta:
                     best_index, best_delta = index, delta
             if best_index is not None and best_delta is not None:
@@ -130,7 +128,6 @@ def fuse(inputs: FusionInputs) -> dict[str, Any]:
     # --- Feature association ----------------------------------------------------
     for feature in cad.features:
         matched_features.add(feature.id)
-        feature_types = _KIND_TO_FEATURE_TYPES.get("diameter", set())
         if feature.type in {"through_hole", "blind_hole", "counterbore", "countersink"}:
             candidates = [
                 (dim, page_no)
@@ -143,8 +140,7 @@ def fuse(inputs: FusionInputs) -> dict[str, Any]:
             matches = [
                 (dim, page_no)
                 for dim, page_no in candidates
-                if abs(dim.value_mm - diameter)
-                <= max(HOLE_DIAMETER_TOLERANCE_MM, 0.01 * diameter)
+                if abs(dim.value_mm - diameter) <= max(HOLE_DIAMETER_TOLERANCE_MM, 0.01 * diameter)
             ]
             if matches:
                 dim, page_no = matches[0]
@@ -186,7 +182,9 @@ def fuse(inputs: FusionInputs) -> dict[str, Any]:
         expected_types = _KIND_TO_FEATURE_TYPES.get(dim.kind, set())
         if expected_types and expected_types & cad_types:
             continue
-        if dim.kind == "diameter" and any(t in cad_types for t in ("through_hole", "blind_hole", "counterbore")):
+        if dim.kind == "diameter" and any(
+            t in cad_types for t in ("through_hole", "blind_hole", "counterbore")
+        ):
             continue
         checks.append(
             Discrepancy(

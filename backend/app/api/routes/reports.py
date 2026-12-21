@@ -19,13 +19,18 @@ router = APIRouter()
 
 def _collect(session, project: Project) -> dict | None:
     run = (
-        session.execute(select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc()).limit(1))
+        session.execute(
+            select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc()).limit(1)
+        )
         .scalars()
         .first()
     )
     estimate = (
         session.execute(
-            select(Estimate).where(Estimate.project_id == project.id).order_by(Estimate.created_at.desc()).limit(1)
+            select(Estimate)
+            .where(Estimate.project_id == project.id)
+            .order_by(Estimate.created_at.desc())
+            .limit(1)
         )
         .scalars()
         .first()
@@ -37,8 +42,16 @@ def _collect(session, project: Project) -> dict | None:
         if run
         else None
     )
-    cad = session.execute(select(CadDoc).where(CadDoc.run_id == run.id)).scalars().first() if run else None
-    fusion = session.execute(select(Fusion).where(Fusion.run_id == run.id)).scalars().first() if run else None
+    cad = (
+        session.execute(select(CadDoc).where(CadDoc.run_id == run.id)).scalars().first()
+        if run
+        else None
+    )
+    fusion = (
+        session.execute(select(Fusion).where(Fusion.run_id == run.id)).scalars().first()
+        if run
+        else None
+    )
     return {
         "session": session,
         "project": project,
@@ -54,12 +67,16 @@ def _collect(session, project: Project) -> dict | None:
 def report_json(project: ProjectPath, session: DbSession) -> Response:
     parts = _collect(session, project)
     if parts is None:
-        raise AppError("ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409)
+        raise AppError(
+            "ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409
+        )
     payload = _report_payload(parts)
     return Response(
         content=json.dumps(payload, indent=2, default=str),
         media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.json"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.json"'
+        },
     )
 
 
@@ -67,7 +84,9 @@ def report_json(project: ProjectPath, session: DbSession) -> Response:
 def report_csv(project: ProjectPath, session: DbSession) -> Response:
     parts = _collect(session, project)
     if parts is None:
-        raise AppError("ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409)
+        raise AppError(
+            "ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409
+        )
     payload = _report_payload(parts)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -85,15 +104,21 @@ def report_csv(project: ProjectPath, session: DbSession) -> Response:
     drawing = payload.get("drawing") or {}
     for page in drawing.get("pages", []):
         for dim in page.get("dimensions", []):
-            writer.writerow(["dimension", dim.get("id"), f'{dim.get("value")} {dim.get("unit")}'])
+            writer.writerow(["dimension", dim.get("id"), f"{dim.get('value')} {dim.get('unit')}"])
     for feature in (payload.get("cad") or {}).get("features", []):
-        writer.writerow(["feature", feature.get("id"), f'{feature.get("type")} ({feature.get("confidence")})'])
+        writer.writerow(
+            ["feature", feature.get("id"), f"{feature.get('type')} ({feature.get('confidence')})"]
+        )
     for check in (payload.get("comparison") or {}).get("checks", []):
-        writer.writerow(["comparison", check.get("id"), f'{check.get("status")} {check.get("kind")}'])
+        writer.writerow(
+            ["comparison", check.get("id"), f"{check.get('status')} {check.get('kind')}"]
+        )
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.csv"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.csv"'
+        },
     )
 
 
@@ -101,13 +126,17 @@ def report_csv(project: ProjectPath, session: DbSession) -> Response:
 def report_pdf(project: ProjectPath, session: DbSession) -> Response:
     parts = _collect(session, project)
     if parts is None:
-        raise AppError("ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409)
+        raise AppError(
+            "ESTIMATE_NOT_READY", "No estimate exists yet for this project.", status_code=409
+        )
     payload = _report_payload(parts)
     pdf_bytes = _render_pdf(payload)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.pdf"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{_slug(parts["project"].name)}-report.pdf"'
+        },
     )
 
 
@@ -156,7 +185,13 @@ def _render_pdf(payload: dict) -> bytes:
     margin = 48
     y = margin
 
-    def text(value: str, size: float = 10, fontname: str = "helv", bold: bool = False, color=(0.1, 0.1, 0.12)) -> float:
+    def text(
+        value: str,
+        size: float = 10,
+        fontname: str = "helv",
+        bold: bool = False,
+        color=(0.1, 0.1, 0.12),
+    ) -> float:
         nonlocal y
         page.insert_text(
             (margin, y),
@@ -214,7 +249,10 @@ def _render_pdf(payload: dict) -> bytes:
             size=9,
         )
     for penalty in confidence.get("penalties", []):
-        text(f"  - {penalty.get('code')}: {penalty.get('points')} pts - {penalty.get('message')}", size=9)
+        text(
+            f"  - {penalty.get('code')}: {penalty.get('points')} pts - {penalty.get('message')}",
+            size=9,
+        )
     y += 8
 
     drawing = payload.get("drawing")

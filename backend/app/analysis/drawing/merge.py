@@ -129,9 +129,7 @@ def build_page_doc(inputs: PageInputs) -> PageDoc:
                     and vlm_gdt.bbox is not None
                     and iou(item.bbox, vlm_gdt.bbox) >= IOU_THRESHOLD
                 )
-                if same_kind and (
-                    box_overlap or _values_agree(item.value, vlm_gdt.value)
-                ):
+                if same_kind and (box_overlap or _values_agree(item.value, vlm_gdt.value)):
                     item.sources = sorted(set(item.sources + ["vlm"]))
                     item.confidence = min(0.99, max(item.confidence, vlm_gdt.confidence) + 0.04)
                     if item.bbox is None and vlm_gdt.bbox is not None:
@@ -181,7 +179,9 @@ def build_page_doc(inputs: PageInputs) -> PageDoc:
                     and vlm_note.bbox is not None
                     and iou(note.bbox, vlm_note.bbox) >= IOU_THRESHOLD
                 )
-                same_text = _norm_text(note.text) and _norm_text(note.text) == _norm_text(vlm_note.text)
+                same_text = _norm_text(note.text) and _norm_text(note.text) == _norm_text(
+                    vlm_note.text
+                )
                 if overlap or same_text:
                     note.sources = sorted(set(note.sources + ["vlm"]))
                     note.confidence = min(0.99, max(note.confidence, vlm_note.confidence) + 0.04)
@@ -222,11 +222,7 @@ def build_page_doc(inputs: PageInputs) -> PageDoc:
         for text, bbox in inputs.text_spans
     ]
     page.sources = sorted(
-        {
-            source
-            for item in dimensions + notes + gdt_items + hole_groups
-            for source in item.sources
-        }
+        {source for item in dimensions + notes + gdt_items + hole_groups for source in item.sources}
     )
     page.vlm_status = _vlm_status(inputs.vlm)
     confidences = [item.confidence for item in dimensions + notes + gdt_items + hole_groups]
@@ -312,20 +308,13 @@ def build_document_warnings(doc: DrawingDocModel) -> list[Warn]:
             )
         )
     missing_views = sorted(
-        {
-            view
-            for page in doc.pages
-            for view in page.missing_required_views
-            if view
-        }
+        {view for page in doc.pages for view in page.missing_required_views if view}
     )
     if missing_views:
         warnings.append(
             Warn(
                 code="MISSING_REQUIRED_VIEW",
-                message=(
-                    "Missing required drawing view(s): " + ", ".join(missing_views) + "."
-                ),
+                message=("Missing required drawing view(s): " + ", ".join(missing_views) + "."),
                 action="verify_drawing_views",
                 severity="high",
             )
@@ -362,9 +351,7 @@ def merge_title_block(
         text_entry = text_agg.get(key)
         vlm_value = vlm_title.get(key)
         field_evidence = title_evidence.get(key) or {}
-        field_confidence = float(
-            field_evidence.get("confidence", vlm_confidence) or vlm_confidence
-        )
+        field_confidence = float(field_evidence.get("confidence", vlm_confidence) or vlm_confidence)
         vlm_usable = (
             vlm_value is not None
             and str(vlm_value).strip() != ""
@@ -393,7 +380,9 @@ def merge_title_block(
     doc.title_block_conflicts = conflicts
 
 
-def merge_material(doc: DrawingDocModel, vlm_material: dict | None, text_material: str | None) -> None:
+def merge_material(
+    doc: DrawingDocModel, vlm_material: dict | None, text_material: str | None
+) -> None:
     """VLM spec first, regex note second; never overwrite a user override."""
 
     if vlm_material and (vlm_material.get("name") or vlm_material.get("spec")):
@@ -408,12 +397,9 @@ def merge_material(doc: DrawingDocModel, vlm_material: dict | None, text_materia
         doc.material = MaterialSpec(name=text_material, source="text", confidence=0.6)
 
 
-def merge_general_tolerance(
-    doc: DrawingDocModel, vlm_tolerance: dict | None
-) -> None:
+def merge_general_tolerance(doc: DrawingDocModel, vlm_tolerance: dict | None) -> None:
     if vlm_tolerance and (
-        vlm_tolerance.get("linear") is not None
-        or vlm_tolerance.get("angular") is not None
+        vlm_tolerance.get("linear") is not None or vlm_tolerance.get("angular") is not None
     ):
         doc.general_tolerance = GeneralTolerance(
             linear=vlm_tolerance.get("linear"),
@@ -508,9 +494,10 @@ def _merge_dimension(dimension: Dimension, vlm_dimension) -> None:
         dimension.countersink_angle = vlm_dimension.countersink_angle
     if not dimension.evidence and vlm_dimension.evidence:
         dimension.evidence = dict(vlm_dimension.evidence)
-    if dimension.tolerance is None and vlm_dimension.tolerance and (
-        vlm_dimension.tolerance.upper is not None
-        or vlm_dimension.tolerance.lower is not None
+    if (
+        dimension.tolerance is None
+        and vlm_dimension.tolerance
+        and (vlm_dimension.tolerance.upper is not None or vlm_dimension.tolerance.lower is not None)
     ):
         dimension.tolerance = Tolerance(
             upper=vlm_dimension.tolerance.upper,
@@ -577,9 +564,7 @@ def _hole_from_text(value: dict[str, Any], page_no: int, index: int) -> HoleCall
         depth=value.get("depth"),
         depth_unit=value.get("depth_unit", "unknown"),
         countersink_major_diameter=value.get("countersink_major_diameter"),
-        countersink_major_diameter_unit=value.get(
-            "countersink_major_diameter_unit", "unknown"
-        ),
+        countersink_major_diameter_unit=value.get("countersink_major_diameter_unit", "unknown"),
         countersink_angle=value.get("countersink_angle"),
         raw_text=value.get("raw_text"),
         bbox=tuple(bbox) if bbox is not None else None,
@@ -629,10 +614,7 @@ def _merge_hole(hole: HoleCallout, vlm_hole) -> None:
         hole.through = vlm_hole.through
     if hole.depth is None and vlm_hole.depth is not None:
         hole.depth = vlm_hole.depth
-    if (
-        hole.countersink_major_diameter is None
-        and vlm_hole.countersink_major_diameter is not None
-    ):
+    if hole.countersink_major_diameter is None and vlm_hole.countersink_major_diameter is not None:
         hole.countersink_major_diameter = vlm_hole.countersink_major_diameter
     if hole.countersink_angle is None and vlm_hole.countersink_angle is not None:
         hole.countersink_angle = vlm_hole.countersink_angle

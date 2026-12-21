@@ -80,7 +80,9 @@ def _projection(value: tuple[float, float, float], axis: tuple[float, float, flo
     return value[0] * axis[0] + value[1] * axis[1] + value[2] * axis[2]
 
 
-def _bbox_corners(low: dict[str, float], high: dict[str, float]) -> list[tuple[float, float, float]]:
+def _bbox_corners(
+    low: dict[str, float], high: dict[str, float]
+) -> list[tuple[float, float, float]]:
     return [
         (low["x"], low["y"], low["z"]),
         (high["x"], low["y"], low["z"]),
@@ -251,7 +253,11 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         axis = primary["axis_tuple"]
         radius = primary["radius"]
         centre = tuple(primary["centroid"])
-        radial = (centre[0] - primary["location_tuple"][0], centre[1] - primary["location_tuple"][1], centre[2] - primary["location_tuple"][2])
+        radial = (
+            centre[0] - primary["location_tuple"][0],
+            centre[1] - primary["location_tuple"][1],
+            centre[2] - primary["location_tuple"][2],
+        )
         radial_length = math.sqrt(sum(v * v for v in radial))
         if radial_length > 1e-8:
             radial = tuple(v / radial_length for v in radial)
@@ -283,7 +289,9 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         if len(group) > 1:
             secondary_radius = group[-1]["radius"]
             counterbore = abs(radius - secondary_radius) > max(1e-4, radius * 0.02)
-        feature_type = "counterbore" if counterbore else ("through_hole" if through else "blind_hole")
+        feature_type = (
+            "counterbore" if counterbore else ("through_hole" if through else "blind_hole")
+        )
         dimensions: dict[str, float] = {
             "diameter_mm": _round(2.0 * radius * conversion_factor),
             "depth_mm": _round(span * conversion_factor),
@@ -326,7 +334,8 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
             continue
         normals = [tuple(faces[j]["normal"].values()) for j in planar_neighbours]
         non_parallel = any(
-            abs(sum(a * b for a, b in zip(normals[0], other))) < 0.95 for other in normals[1:]
+            abs(sum(a * b for a, b in zip(normals[0], other, strict=False))) < 0.95
+            for other in normals[1:]
         )
         if not non_parallel:
             continue
@@ -337,7 +346,9 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
             {
                 "diameter_mm": None,
                 "depth_mm": None,
-                "extra_dimensions": {"corner_radius_mm": _round(info["radius"] * conversion_factor)},
+                "extra_dimensions": {
+                    "corner_radius_mm": _round(info["radius"] * conversion_factor)
+                },
                 "axis": info["axis"],
                 "location": _vec(*info["centroid"]),
                 "accessibility": "open",
@@ -364,7 +375,10 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         angled = [
             j
             for j in planar_neighbours
-            if abs(sum(a * b for a, b in zip(normal, tuple(faces[j]["normal"].values())))) < 0.95
+            if abs(
+                sum(a * b for a, b in zip(normal, tuple(faces[j]["normal"].values()), strict=False))
+            )
+            < 0.95
         ]
         if len(angled) < 2:
             continue
@@ -394,9 +408,13 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
             continue
         adjacent_cylinders = [j for j in adjacency[index] if faces[j]["type"] == "cylindrical"]
         adjacent_planes = [j for j in adjacency[index] if faces[j]["type"] == "planar"]
-        cone_axis_key = _axis_key(tuple(info["axis"].values()), tuple(info["axis_location"].values()))
+        cone_axis_key = _axis_key(
+            tuple(info["axis"].values()), tuple(info["axis_location"].values())
+        )
         coaxial = [
-            item for item in cylinder_groups.get(cone_axis_key, []) if item["face_id"] != info["face_id"]
+            item
+            for item in cylinder_groups.get(cone_axis_key, [])
+            if item["face_id"] != info["face_id"]
         ]
         if adjacent_cylinders or coaxial:
             feature_type, confidence = "countersink", 0.86
@@ -438,7 +456,9 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
             {
                 "diameter_mm": None,
                 "depth_mm": None,
-                "extra_dimensions": {"corner_radius_mm": _round(info["minor_radius"] * conversion_factor)},
+                "extra_dimensions": {
+                    "corner_radius_mm": _round(info["minor_radius"] * conversion_factor)
+                },
                 "axis": info["axis"],
                 "location": _vec(*info["centroid"]),
                 "accessibility": "open",
@@ -451,14 +471,21 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         info = faces[index]
         neighbours = adjacency[index]
         planar_neighbours = [j for j in neighbours if faces[j]["type"] == "planar"]
-        wall_neighbours = [j for j in neighbours if faces[j]["type"] in {"planar", "cylindrical", "conical"}]
+        wall_neighbours = [
+            j for j in neighbours if faces[j]["type"] in {"planar", "cylindrical", "conical"}
+        ]
         if len(wall_neighbours) < 3 or info["area"] >= max_planar_area * 0.9:
             continue
         normal = tuple(info["normal"].values())
         offset = _projection(tuple(info["origin"].values()), normal)
-        projections = [_projection(corner, normal) for corner in _bbox_corners(shape_low, shape_high)]
+        projections = [
+            _projection(corner, normal) for corner in _bbox_corners(shape_low, shape_high)
+        ]
         boundary_tolerance = max(0.05 * conversion_factor, 0.05)
-        if abs(offset - min(projections)) <= boundary_tolerance or abs(offset - max(projections)) <= boundary_tolerance:
+        if (
+            abs(offset - min(projections)) <= boundary_tolerance
+            or abs(offset - max(projections)) <= boundary_tolerance
+        ):
             continue
         parallel_opening = False
         for other_index in planar_indices:
@@ -466,7 +493,7 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
                 continue
             other = faces[other_index]
             other_normal = tuple(other["normal"].values())
-            if abs(sum(a * b for a, b in zip(normal, other_normal))) < 0.99:
+            if abs(sum(a * b for a, b in zip(normal, other_normal, strict=False))) < 0.99:
                 continue
             other_offset = _projection(tuple(other["origin"].values()), normal)
             if abs(other_offset - offset) <= boundary_tolerance:
@@ -481,7 +508,11 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         low, high = info["bbox"]["min"], info["bbox"]["max"]
         dx, dy = high["x"] - low["x"], high["y"] - low["y"]
         aspect = max(dx, dy) / max(min(dx, dy), 1e-6)
-        feature_type = "open_slot" if aspect >= 3.0 else ("rectangular_pocket" if planar_neighbours else "complex_pocket")
+        feature_type = (
+            "open_slot"
+            if aspect >= 3.0
+            else ("rectangular_pocket" if planar_neighbours else "complex_pocket")
+        )
         add(
             feature_type,
             f"{info['face_id']}|{low['x']:.3f},{low['y']:.3f},{low['z']:.3f}",
@@ -513,7 +544,7 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
         for second in planar_indices[i + 1 :]:
             second_info = faces[second]
             second_axis = _normalise_axis(tuple(second_info["normal"].values()))
-            if sum(a * b for a, b in zip(first_axis, second_axis)) < 0.999:
+            if sum(a * b for a, b in zip(first_axis, second_axis, strict=False)) < 0.999:
                 continue
             second_offset = _projection(tuple(second_info["origin"].values()), first_axis)
             if abs(second_offset - first_offset) <= max(0.25 * conversion_factor, 0.1):
@@ -535,7 +566,9 @@ def recognize_features(shape: Any, conversion_factor: float = 1.0) -> dict[str, 
                     "accessibility": "open",
                     "evidence": {
                         "surface": "parallel_planes",
-                        "offset_delta_mm": _round(abs(second_offset - first_offset) * conversion_factor),
+                        "offset_delta_mm": _round(
+                            abs(second_offset - first_offset) * conversion_factor
+                        ),
                         "face_ids": [first_info["face_id"], second_info["face_id"]],
                     },
                 },
