@@ -1,55 +1,74 @@
-"""Pytest configuration for the local JobEval backend.
-
-Tests use a throwaway SQLite database and data directory under ``tmp_path`` so
-no Redis, Celery, PostgreSQL, or Docker is required.
-"""
+"""Pytest fixtures: temp DB, temp data dir, TestClient, sample files."""
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
 import pytest
-from fastapi.testclient import TestClient
 
-import app.models  # noqa: F401  - register all tables on Base.metadata
-from app.core.config import get_settings, reset_settings_cache
-from app.core.database import db_manager
-from app.main import create_app
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("FAKE_VLM", "1")
 
 
-@pytest.fixture
-def temp_settings(tmp_path, monkeypatch):
-    """Point the app at an isolated temp data dir + SQLite database."""
-    data_dir = tmp_path / "data"
-    db_url = f"sqlite:///{(data_dir / 'jobeval.sqlite3').as_posix()}"
-    monkeypatch.setenv("JOBEVAL_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("JOBEVAL_DATABASE_URL", db_url)
-    reset_settings_cache()
-    db_manager.close()
-    settings = get_settings()
-    settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    db_manager.init()
-    db_manager.create_tables()
-    yield settings
-    db_manager.close()
+@pytest.fixture(scope="session")
+def sample_files(tmp_path_factory) -> dict[str, Path]:
+    from tests import fixtures as fx
+
+    root = tmp_path_factory.mktemp("samples")
+    return {
+        "vector_pdf": fx.make_vector_pdf(root / "drawing_vector.pdf"),
+        "inch_pdf": fx.make_inch_pdf(root / "drawing_inch.pdf"),
+        "scanned_pdf": fx.make_scanned_pdf(root / "drawing_scanned.pdf"),
+        "broken_pdf": fx.make_broken_pdf(root / "drawing_broken.pdf"),
+        "dxf": fx.make_dxf(root / "part.dxf"),
+        "step": fx.make_step(root / "bracket.step"),
+    }
 
 
-@pytest.fixture
-def client(temp_settings):
-    """A TestClient backed by the isolated test database."""
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    """A TestClient bound to a fresh temp database and data dir."""
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("JOBEVAL_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("JOBEVAL_DATABASE_URL", f"sqlite:///{(tmp_path / 'data' / 'test.db').as_posix()}")
+    monkeypatch.setenv("FAKE_VLM", "1")
+
+    import app.core.db as db_module
+    import app.core.settings as settings_module
+
+    db_module.reset_engine()
+    settings_module.get_settings.cache_clear()
+
+    from app.main import create_app
+
     app = create_app()
-    return TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
+
+    db_module.reset_engine()
+    settings_module.get_settings.cache_clear()
 
 
-@pytest.fixture
-def db_session(temp_settings):
-    """A raw SQLAlchemy session for direct DB assertions."""
-    db_manager.init()
-    session = db_manager.session_factory()
-    try:
-        yield session
-    finally:
-        session.close()
+@pytest.fixture()
+def wait_for_run(client):
+    """Poll a run until it reaches a terminal state (or times out)."""
 
+    def _wait(run_id: str, timeout: float = 120.0) -> dict:
+        import time
 
-@pytest.fixture
-def auth_headers():
-    return {}
+        deadline = time.time() + timeout
+        last = {}
+        while time.time() < deadline:
+            response = client.get(f"/api/v1/runs/{run_id}")
+            assert response.status_code == 200, response.text
+            last = response.json()
+            if last["status"] in {"completed", "partial", "failed", "cancelled"}:
+                return last
+            time.sleep(0.2)
+        raise AssertionError(f"Run did not finish in time; last={last}")
+
+    return _wait

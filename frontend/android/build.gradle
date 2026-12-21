@@ -9,6 +9,11 @@ rootProject.buildDir = '../build'
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// Flutter's Gradle plugin configures plugin projects while :app is evaluated.
+// Ensure plugin projects are not evaluated first with AGP 9 / Gradle 9.
+subprojects {
+    project.evaluationDependsOn(":app")
+}
 
 tasks.register("clean", Delete) {
     delete rootProject.layout.buildDirectory
