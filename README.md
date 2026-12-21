@@ -23,7 +23,7 @@ Deterministic geometry and costing are kept separate from optional LLM prose. Th
 
 - Windows 10/11 with PowerShell for the commands below (equivalent Bash commands are noted where useful);
 - Python 3.11 or 3.12;
-- Flutter stable with Dart 3.13 or newer;
+- Flutter stable 3.47 or newer (Dart 3.13 or newer);
 - Chrome/Edge for the Web target.
 
 Optional services are **not required** for the local workflow. The default backend uses SQLite and generated files under an ignored runtime directory. Docker, PostgreSQL, Redis, object storage, OCR, and OpenRouter are deployment/optional integrations, not prerequisites for the demo.

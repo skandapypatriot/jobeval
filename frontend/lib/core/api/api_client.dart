@@ -1,515 +1,333 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:jobeval/core/api/api_config.dart';
-import 'package:jobeval/core/api/api_exception.dart';
-import 'package:jobeval/core/models/json_data.dart';
+import 'package:jobeval/core/api/api_error.dart';
+import 'package:jobeval/core/models/settings.dart';
+import 'package:jobeval/core/models/workspace.dart';
 
 class ApiClient {
-  ApiClient({Dio? dio, String? baseUrl})
-      : _dio = dio ??
-            Dio(
-              BaseOptions(
-                baseUrl: baseUrl ?? ApiConfig.baseUrl,
-                connectTimeout: const Duration(seconds: 20),
-                receiveTimeout: const Duration(seconds: 90),
-                sendTimeout: const Duration(seconds: 90),
-                headers: const {
-                  'Accept': 'application/json',
-                },
-              ),
-            );
-
   final Dio _dio;
+  final ApiConfig _config;
 
-  String get baseUrl => _dio.options.baseUrl;
-
-  Future<JsonMap> getHealth() {
-    return _requestMap(
-      () => _dio.get<dynamic>('/health'),
-      action: 'Check backend health',
+  ApiClient({ApiConfig? config})
+    : _config = config ?? const ApiConfig(),
+      _dio = Dio() {
+    _dio.options.baseUrl = _config.baseUrl;
+    _dio.options.connectTimeout = _config.connectTimeout;
+    _dio.options.receiveTimeout = _config.receiveTimeout;
+    _dio.options.sendTimeout = _config.sendTimeout;
+    _dio.options.headers = {'Accept': 'application/json'};
+    _dio.interceptors.add(
+      InterceptorsWrapper(onError: (e, handler) => handler.next(e)),
     );
   }
 
-  Future<List<JsonMap>> listProjects() {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects'),
-      action: 'Load recent projects',
-    );
-  }
-
-  Future<JsonMap> getProject(String projectId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/projects/$projectId'),
-      action: 'Load project',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> createProject({
-    required String name,
-    String? description,
-  }) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/projects',
-        data: {
-          'name': name,
-          if (description != null && description.isNotEmpty)
-            'description': description,
-        },
-      ),
-      action: 'Create project',
-    );
-  }
-
-  Future<JsonMap> createDemoProject({required String label}) {
-    return _requestMap(
-      () => _dio.post<dynamic>('/projects/demo', data: {'label': label}),
-      action: 'Create labelled demo project',
-    );
-  }
-
-  Future<JsonMap> updateProject(
-    String projectId, {
-    required JsonMap changes,
-  }) {
-    return _requestMap(
-      () => _dio.patch<dynamic>('/projects/$projectId', data: changes),
-      action: 'Update project',
-      projectId: projectId,
-    );
-  }
-
-  Future<void> deleteProject(String projectId) async {
-    await _requestMap(
-      () => _dio.delete<dynamic>('/projects/$projectId'),
-      action: 'Delete project',
-      projectId: projectId,
-    );
-  }
-
-  Future<List<JsonMap>> listRecentJobs() async {
-    try {
-      return await _requestList(
-        () => _dio.get<dynamic>('/jobs'),
-        action: 'Load recent jobs',
-      );
-    } on ApiException catch (error) {
-      if (error.statusCode == 404) return const [];
-      rethrow;
-    }
-  }
-
-  Future<JsonMap> getJob(String jobId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/jobs/$jobId'),
-      action: 'Load job status',
-    );
-  }
-
-  Future<List<JsonMap>> listFiles(String projectId) {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects/$projectId/files'),
-      action: 'Load project files',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> uploadFile({
-    required String projectId,
-    required String fileName,
-    required String role,
-    String? path,
-    List<int>? bytes,
-    void Function(int sent, int total)? onProgress,
-  }) async {
-    if (path == null && bytes == null) {
-      throw const ApiException(
-        message: 'This platform did not provide readable file data for upload.',
-        action: 'Upload file',
-      );
-    }
-    final MultipartFile multipart;
-    if (path != null) {
-      multipart = await MultipartFile.fromFile(path, filename: fileName);
-    } else {
-      multipart = MultipartFile.fromBytes(
-        bytes!,
-        filename: fileName,
-      );
-    }
-    final form = FormData.fromMap({
-      'file': multipart,
-      'role': role,
-    });
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/projects/$projectId/files',
-        data: form,
-        options: Options(contentType: 'multipart/form-data'),
-        onSendProgress: (sent, total) {
-          if (total > 0) onProgress?.call(sent, total);
-        },
-      ),
-      action: 'Upload file',
-      projectId: projectId,
-      fileName: fileName,
-    );
-  }
-
-  Future<void> deleteFile(String fileId, {String? fileName}) async {
-    await _requestMap(
-      () => _dio.delete<dynamic>('/files/$fileId'),
-      action: 'Delete file',
-      fileName: fileName,
-    );
-  }
-
-  Future<JsonMap> startAnalysis(String projectId) {
-    return _requestMap(
-      () => _dio.post<dynamic>('/projects/$projectId/analysis'),
-      action: 'Start geometry analysis',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getAnalysis(String projectId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/projects/$projectId/analysis'),
-      action: 'Load geometry analysis',
-      projectId: projectId,
-    );
-  }
-
-  Future<List<JsonMap>> getFeatures(String projectId) {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects/$projectId/features'),
-      action: 'Load reviewed features',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> updateFeature(
-    String projectId,
-    String featureId,
-    JsonMap changes,
-  ) {
-    return _requestMap(
-      () => _dio.patch<dynamic>(
-        '/projects/$projectId/features/$featureId',
-        data: changes,
-      ),
-      action: 'Update feature review',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> parseDrawings(String projectId) {
-    return _requestMap(
-      () => _dio.post<dynamic>('/projects/$projectId/drawings/parse'),
-      action: 'Parse drawing',
-      projectId: projectId,
-    );
-  }
-
-  Future<List<JsonMap>> getDrawings(String projectId) {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects/$projectId/drawings'),
-      action: 'Load drawing annotations',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> runCrossValidation(
-    String projectId, {
-    JsonMap? request,
-  }) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/projects/$projectId/cross-validation',
-        data: request,
-      ),
-      action: 'Run cross-validation',
-      projectId: projectId,
-    );
-  }
-
-  Future<List<JsonMap>> getCrossValidation(String projectId) {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects/$projectId/cross-validation'),
-      action: 'Load cross-validation results',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getManufacturingPlan(String projectId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/projects/$projectId/manufacturing-plan'),
-      action: 'Load manufacturing plan',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> putManufacturingPlan(
-    String projectId,
-    JsonMap plan,
-  ) {
-    return _requestMap(
-      () => _dio.put<dynamic>(
-        '/projects/$projectId/manufacturing-plan',
-        data: plan,
-      ),
-      action: 'Save manufacturing plan',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getPricing(String projectId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/projects/$projectId/pricing'),
-      action: 'Load project pricing',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> putPricing(String projectId, JsonMap pricing) {
-    return _requestMap(
-      () => _dio.put<dynamic>(
-        '/projects/$projectId/pricing',
-        data: pricing,
-      ),
-      action: 'Save project pricing',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> postEstimate(String projectId, JsonMap pricing) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/projects/$projectId/estimate',
-        data: pricing,
-      ),
-      action: 'Calculate estimate',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getEstimate(String projectId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/projects/$projectId/estimate'),
-      action: 'Load saved estimate',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getReport(String projectId, {required String format}) {
-    return _requestMap(
-      () => _dio.get<dynamic>(
-        '/projects/$projectId/reports',
-        queryParameters: {'format': format},
-      ),
-      action: 'Load $format report',
-      projectId: projectId,
-    );
-  }
-
-  Future<JsonMap> getGlobalPricing() {
-    return _requestMap(
-      () => _dio.get<dynamic>('/settings/pricing'),
-      action: 'Load global pricing defaults',
-    );
-  }
-
-  Future<JsonMap> putGlobalPricing(JsonMap pricing) {
-    return _requestMap(
-      () => _dio.put<dynamic>('/settings/pricing', data: pricing),
-      action: 'Save global pricing defaults',
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Chat
-  // ---------------------------------------------------------------------------
-
-  Future<JsonMap> sendChatMessage({
-    required String projectId,
-    required String message,
-    String? provider,
-  }) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/projects/$projectId/chat',
-        data: {
-          'message': message,
-          if (provider != null) 'provider': provider,
-        },
-      ),
-      action: 'Send chat message',
-      projectId: projectId,
-    );
-  }
-
-  Future<List<JsonMap>> getChatHistory(String projectId) {
-    return _requestList(
-      () => _dio.get<dynamic>('/projects/$projectId/chat'),
-      action: 'Load chat history',
-      projectId: projectId,
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // File viewing
-  // ---------------------------------------------------------------------------
-
-  Future<JsonMap> getFileViewUrl(String fileId) {
-    return _requestMap(
-      () => _dio.get<dynamic>('/files/$fileId/view'),
-      action: 'View file',
-      fileName: fileId,
-    );
-  }
-
-  Future<JsonMap> ocrExtractText({
-    required String imagePath,
-  }) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/ocr/extract',
-        data: {
-          'image_path': imagePath,
-        },
-      ),
-      action: 'OCR extract text',
-    );
-  }
-
-  Future<JsonMap> ocrExtractImage({
-    required String filePath,
-    String? fileName,
-  }) {
-    return _requestMap(
-      () async => _dio.post<dynamic>(
-        '/ocr/extract_file',
-        data: FormData.fromMap({
-          'file': await MultipartFile.fromFile(filePath,
-              filename: fileName ?? filePath.split('/').last),
-        }),
-      ),
-      action: 'OCR extract text from image',
-    );
-  }
-
-  Future<JsonMap> saveApiKey({
-    required String provider,
-    required String apiKey,
-  }) {
-    return _requestMap(
-      () => _dio.post<dynamic>(
-        '/api/llm/api-key',
-        data: {
-          'provider': provider,
-          'api_key': apiKey,
-        },
-      ),
-      action: 'Save API key',
-    );
-  }
-
-  Future<JsonMap> _requestMap(
-    Future<Response<dynamic>> Function() request, {
-    required String action,
-    String? projectId,
-    String? fileName,
+  Future<IntakeResponse> intake({
+    required List<MultipartFile> files,
+    String? name,
+    int? quantity,
+    String? currency,
+    String? vlmPolicy,
+    String? idempotencyKey,
   }) async {
     try {
-      final response = await request();
-      return _unwrapMap(response.data);
-    } on DioException catch (error) {
-      throw ApiException.fromDio(
-        error,
-        action: action,
-        projectId: projectId,
-        fileName: fileName,
-      );
-    } on ApiException {
-      rethrow;
-    } catch (_) {
+      final formData = FormData.fromMap({
+        'files': files,
+        if (name != null) 'name': name,
+        if (quantity != null) 'quantity': quantity,
+        if (currency != null) 'currency': currency,
+        if (vlmPolicy != null) 'vlm_policy': vlmPolicy,
+        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+      });
+      final response = await _dio.post('/api/v1/intake', data: formData);
+      return IntakeResponse.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
       throw ApiException(
-        message: 'The request could not be completed.',
-        action: action,
-        projectId: projectId,
-        fileName: fileName,
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
       );
     }
   }
 
-  Future<List<JsonMap>> _requestList(
-    Future<Response<dynamic>> Function() request, {
-    required String action,
-    String? projectId,
-    String? fileName,
+  Future<WorkspaceSnapshot> workspace({
+    required String projectId,
+    String? runId,
   }) async {
     try {
-      final response = await request();
-      return _unwrapMaps(response.data);
-    } on DioException catch (error) {
-      throw ApiException.fromDio(
-        error,
-        action: action,
-        projectId: projectId,
-        fileName: fileName,
+      final query = <String, dynamic>{};
+      if (runId != null) query['run_id'] = runId;
+      final response = await _dio.get(
+        '/api/v1/projects/$projectId/workspace',
+        queryParameters: query.isEmpty ? null : query,
       );
-    } on ApiException {
-      rethrow;
-    } catch (_) {
+      return WorkspaceSnapshot.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
       throw ApiException(
-        message: 'The request could not be completed.',
-        action: action,
-        projectId: projectId,
-        fileName: fileName,
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
       );
     }
   }
 
-  JsonMap _unwrapMap(dynamic data) {
-    if (data is Map) {
-      final map = JsonData.map(data);
-      final wrapped = map['data'];
-      if (wrapped is Map && !map.containsKey('id')) {
-        return JsonData.map(wrapped);
-      }
-      return map;
+  Future<ProjectList> listProjects() async {
+    try {
+      final response = await _dio.get('/api/v1/projects');
+      return ProjectList.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
     }
-    return <String, dynamic>{};
   }
 
-  List<JsonMap> _unwrapMaps(dynamic data) {
-    if (data is List) return JsonData.maps(data);
-    if (data is Map) {
-      final map = JsonData.map(data);
-      for (final key in const [
-        'items',
-        'data',
-        'results',
-        'files',
-        'features',
-        'operations',
-        'setups',
-        'jobs',
-        'reports',
-        'checks',
-        'pages',
-        'annotations',
-      ]) {
-        final value = map[key];
-        if (value is List) return JsonData.maps(value);
-        if (value is Map) {
-          for (final nestedKey in const ['items', 'data', 'results']) {
-            final nested = value[nestedKey];
-            if (nested is List) return JsonData.maps(nested);
-          }
-        }
-      }
+  Future<SettingsModel> getSettings() async {
+    try {
+      final response = await _dio.get('/api/v1/settings');
+      return SettingsModel.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
     }
-    return const [];
+  }
+
+  Future<SettingsModel> updateSettings(SettingsUpdate update) async {
+    try {
+      final response = await _dio.put(
+        '/api/v1/settings',
+        data: update.toJson(),
+      );
+      return SettingsModel.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<ReestimateResponse> reestimate({
+    required String projectId,
+    required int quantity,
+    List<String>? includedLineIds,
+    List<String>? includedOperationIds,
+    QuoteOverrides? overrides,
+  }) async {
+    try {
+      final response = await _dio.post(
+        '/api/v1/projects/$projectId/estimate',
+        data: EstimateRequest(
+          quantity: quantity,
+          includedLineIds: includedLineIds,
+          includedOperationIds: includedOperationIds,
+          overrides: overrides,
+        ).toJson(),
+      );
+      return ReestimateResponse.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  /// Resolve an API path against the configured backend origin.
+  String resolveUrl(String pathOrUrl) {
+    final value = pathOrUrl.trim();
+    final uri = Uri.tryParse(value);
+    if (uri != null && uri.hasScheme) return uri.toString();
+    final base = _config.baseUrl.endsWith('/')
+        ? _config.baseUrl
+        : '${_config.baseUrl}/';
+    return Uri.parse(base)
+        .resolve(value.startsWith('/') ? value : '/$value')
+        .toString();
+  }
+
+  /// Select the payload GLB URL when supplied, otherwise use the canonical
+  /// project model endpoint.
+  String modelGlbUrl({required String projectId, String? payloadUrl}) {
+    final selected = payloadUrl?.trim();
+    if (selected != null && selected.isNotEmpty) return resolveUrl(selected);
+    return resolveUrl('/api/projects/$projectId/model.glb');
+  }
+
+  Future<RunView> getRun(String runId) async {
+    try {
+      final response = await _dio.get('/api/v1/runs/$runId');
+      return RunView.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<RunView> cancelRun(String runId) async {
+    try {
+      final response = await _dio.post('/api/v1/runs/$runId/cancel');
+      return RunView.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<RunView> rerunProject(String projectId) async {
+    try {
+      final response = await _dio.post('/api/v1/projects/$projectId/runs');
+      return RunView.fromJson(response.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<List<RunEventItem>> runEvents({
+    required String runId,
+    int afterSeq = 0,
+    int limit = 500,
+  }) async {
+    try {
+      final response = await _dio.get(
+        '/api/v1/runs/$runId/events',
+        queryParameters: {'after_seq': afterSeq, 'limit': limit},
+      );
+      final items = (response.data['items'] as List)
+          .map((e) => RunEventItem.fromJson(e as Map<String, dynamic>))
+          .toList();
+      return items;
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<Response> assetContent({required String assetId}) async {
+    try {
+      return await _dio.get(
+        '/api/v1/assets/$assetId/content',
+        options: Options(responseType: ResponseType.bytes),
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<Response> pageImage({
+    required String assetId,
+    required int pageNo,
+    int dpi = 150,
+  }) async {
+    try {
+      return await _dio.get(
+        '/api/v1/assets/$assetId/pages/$pageNo/image',
+        queryParameters: {'dpi': dpi},
+        options: Options(responseType: ResponseType.bytes),
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<Response> runMesh(String runId) async {
+    try {
+      return await _dio.get('/api/v1/runs/$runId/mesh');
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
+  }
+
+  Future<Response> report({
+    required String projectId,
+    required String format,
+  }) async {
+    try {
+      return await _dio.get(
+        '/api/v1/projects/$projectId/report.$format',
+        options: Options(responseType: ResponseType.bytes),
+      );
+    } on DioException catch (e) {
+      throw ApiException.fromDio(e);
+    } catch (e) {
+      throw ApiException(
+        statusCode: 500,
+        code: 'UNKNOWN_ERROR',
+        message: e.toString(),
+        retryable: false,
+      );
+    }
   }
 }

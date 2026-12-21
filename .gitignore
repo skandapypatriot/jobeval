@@ -56,6 +56,7 @@ tests/data/
 !shared/fixtures/**
 
 # Local runtime state
+backend/data/
 backend/.venv/
 backend/.jobeval_data/
 backend/storage/
