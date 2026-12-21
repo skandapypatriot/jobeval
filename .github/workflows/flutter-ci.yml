@@ -2,8 +2,17 @@ name: Flutter platform builds
 
 on:
   push:
+    branches:
+      - "**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (defaults to v0.1.<run number>)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -32,11 +41,15 @@ jobs:
       - name: Build Windows
         run: flutter build windows --release
 
+      - name: Package Windows build
+        run: Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "build/jobeval-windows-x64.zip" -Force
+
       - name: Upload Windows application
         uses: actions/upload-artifact@v4
         with:
           name: jobeval-windows
-          path: frontend/build/windows/x64/runner/Release/
+          path: frontend/build/jobeval-windows-x64.zip
+          if-no-files-found: error
 
   android:
     name: Android APK build
@@ -59,13 +72,14 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release --debug
+        run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: jobeval-android-debug
-          path: frontend/build/app/outputs/flutter-apk/app-debug.apk
+          name: jobeval-android
+          path: frontend/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
 
   web:
     name: Web release build
@@ -90,8 +104,67 @@ jobs:
       - name: Build Web
         run: flutter build web --release
 
+      - name: Package Web build
+        run: |
+          cd build/web
+          zip -r ../jobeval-web.zip .
+
       - name: Upload Web bundle
         uses: actions/upload-artifact@v4
         with:
           name: jobeval-web
-          path: frontend/build/web/
+          path: frontend/build/jobeval-web.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs:
+      - windows
+      - android
+      - web
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: release_tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.release_tag }}"
+            if [ -z "$tag" ]; then
+              tag="v0.1.${{ github.run_number }}"
+            fi
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $tag"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Stage release files
+        run: |
+          mkdir -p release
+          cp dist/jobeval-android/app-release.apk release/jobeval-android-release.apk
+          cp dist/jobeval-web/jobeval-web.zip release/jobeval-web.zip
+          cp dist/jobeval-windows/jobeval-windows-x64.zip release/jobeval-windows-x64.zip
+          ls -lh release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          name: JobEval ${{ steps.release_tag.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/jobeval-android-release.apk
+            release/jobeval-web.zip
+            release/jobeval-windows-x64.zip
