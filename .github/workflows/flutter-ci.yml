@@ -72,7 +72,17 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release
+        run: |
+          for attempt in 1 2 3; do
+            echo "APK build attempt $attempt"
+            if flutter build apk --release; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 30))
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

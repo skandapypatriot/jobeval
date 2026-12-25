@@ -16,6 +16,9 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
+        // Prefer Google's official Maven Central mirror to avoid shared-runner
+        // rate limits (HTTP 429) from repo.maven.apache.org in CI.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -26,6 +29,21 @@ plugins {
     id 'dev.flutter.flutter-plugin-loader' version '1.0.0'
     id 'com.android.application' version '9.1.0' apply false
     id 'org.jetbrains.kotlin.android' version '2.4.0' apply false
+}
+
+// Ensure every included project (including Flutter plugins) resolves buildscript
+// and runtime dependencies through the mirror before Maven Central.
+gradle.beforeProject { project ->
+    project.buildscript.repositories {
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        google()
+        mavenCentral()
+    }
+    project.repositories {
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        google()
+        mavenCentral()
+    }
 }
 
 include ':app'
